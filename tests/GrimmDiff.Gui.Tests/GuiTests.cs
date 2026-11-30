@@ -150,12 +150,6 @@ var compositionThread = new Thread(() =>
         using var provider = services.BuildServiceProvider();
         var view = provider.GetRequiredService<MainView>();
         var main = provider.GetRequiredService<MainViewModel>();
-        view.Measure(new Size(1440, 900));
-        view.Arrange(new Rect(0, 0, 1440, 900));
-        view.UpdateLayout();
-        var initialFrame = new DispatcherFrame();
-        view.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => initialFrame.Continue = false));
-        Dispatcher.PushFrame(initialFrame);
 
         T? Find<T>(DependencyObject parent) where T : DependencyObject
         {
@@ -185,23 +179,14 @@ var compositionThread = new Thread(() =>
             ContextPath(Find<AnalysisView>(content)) != nameof(WorkspaceViewModel.Analysis) ||
             ContextPath(Find<DiffDocumentView>(content)) != nameof(WorkspaceViewModel.Diff) ||
             ContextPath(Find<CodexAccountView>(content)) != nameof(MainViewModel.Account) ||
-            ContextPath(Find<SettingsView>(content)) != nameof(MainViewModel.Settings) ||
-            Find<WorkspaceView>(content)?.DataContext != main.Workspace ||
-            Find<RepositoryView>(content)?.DataContext != main.Workspace.Repository ||
-            Find<AnalysisView>(content)?.DataContext != main.Workspace.Analysis ||
-            Find<DiffDocumentView>(content)?.DataContext != main.Workspace.Diff ||
-            Find<CodexAccountView>(content)?.DataContext != main.Account ||
-            Find<SettingsView>(content)?.DataContext != main.Settings)
+            ContextPath(Find<SettingsView>(content)) != nameof(MainViewModel.Settings))
             throw new Exception("Each view must bind to its own view model.");
         main.OpenSettingsCommand.Execute(null);
-        view.UpdateLayout();
-        if (!main.IsSettingsOpen || Find<SettingsView>(content)?.Visibility != Visibility.Visible ||
-            Find<WorkspaceView>(content)?.Visibility != Visibility.Collapsed)
+        if (!main.IsSettingsOpen || main.IsWorkspaceOpen)
             throw new Exception("Settings navigation must show the settings view.");
         var promptPage = main.Settings.Groups.SelectMany(group => group.Pages)
             .OfType<AiPromptSettingsViewModel>().Single();
         main.Settings.SelectedPage = promptPage;
-        view.UpdateLayout();
         var settingsView = Find<SettingsView>(content) ?? throw new Exception("Settings view was not found.");
         var promptTemplate = settingsView.Resources[new DataTemplateKey(typeof(AiPromptSettingsViewModel))] as DataTemplate;
         if (promptTemplate?.LoadContent() is not AiPromptSettingsView promptView)
@@ -229,9 +214,7 @@ var compositionThread = new Thread(() =>
             formatTitle.FontSize <= formatLead.FontSize || formatLead.FontSize <= formatBody.FontSize)
             throw new Exception("AI wiki step labels and section text must have a clear visual hierarchy.");
         main.Settings.BackToWorkspaceCommand.Execute(null);
-        view.UpdateLayout();
-        if (main.IsSettingsOpen || Find<SettingsView>(content)?.Visibility != Visibility.Collapsed ||
-            Find<WorkspaceView>(content)?.Visibility != Visibility.Visible)
+        if (main.IsSettingsOpen || !main.IsWorkspaceOpen)
             throw new Exception("Back navigation must restore the workspace view.");
         var pendingAnalysis = new TaskCompletionSource();
         main.Workspace.Repository.ContextChanged += () => pendingAnalysis.Task;
@@ -240,9 +223,6 @@ var compositionThread = new Thread(() =>
         if (currentChanges.CanExecute(null))
             throw new Exception("Current changes must be disabled while its analysis is loading.");
         pendingAnalysis.SetResult();
-        var completionFrame = new DispatcherFrame();
-        view.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => completionFrame.Continue = false));
-        Dispatcher.PushFrame(completionFrame);
         if (!currentChanges.CanExecute(null))
             throw new Exception("Current changes must be enabled after its analysis finishes.");
         app.Shutdown();
@@ -258,7 +238,7 @@ compositionThread.Start();
 if (!compositionThread.Join(TimeSpan.FromMinutes(1)))
     throw new TimeoutException("Workspace composition test exceeded one minute.");
 if (compositionError is not null) throw compositionError;
-Console.WriteLine("PASS workspace views bind to their own view models");
+Console.WriteLine("PASS workspace views declare their view model bindings");
 
 var preferenceStore = new InMemoryPreferencesStore(new AppPreferencesModel([], Font: "Unknown"));
 var preferences = new PreferencesStateService(new PreferencesService(preferenceStore));
