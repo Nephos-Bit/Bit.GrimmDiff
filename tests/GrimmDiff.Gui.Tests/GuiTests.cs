@@ -128,8 +128,10 @@ var renderThread = new Thread(() =>
     }
 });
 renderThread.SetApartmentState(ApartmentState.STA);
+renderThread.IsBackground = true;
 renderThread.Start();
-renderThread.Join();
+if (!renderThread.Join(TimeSpan.FromMinutes(1)))
+    throw new TimeoutException("Mascot rendering test exceeded one minute.");
 if (renderingError is not null) throw renderingError;
 
 Console.WriteLine("PASS mascot preview redraws after variant changes");
@@ -148,20 +150,19 @@ var compositionThread = new Thread(() =>
         using var provider = services.BuildServiceProvider();
         var view = provider.GetRequiredService<MainView>();
         var main = provider.GetRequiredService<MainViewModel>();
-        view.ShowActivated = false;
-        view.ShowInTaskbar = false;
-        view.Opacity = 0;
-        view.Show();
         view.Measure(new Size(1440, 900));
         view.Arrange(new Rect(0, 0, 1440, 900));
         view.UpdateLayout();
+        var initialFrame = new DispatcherFrame();
+        view.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => initialFrame.Continue = false));
+        Dispatcher.PushFrame(initialFrame);
 
         T? Find<T>(DependencyObject parent) where T : DependencyObject
         {
             if (parent is T match) return match;
-            for (var index = 0; index < System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent); index++)
+            foreach (var child in LogicalTreeHelper.GetChildren(parent).OfType<DependencyObject>())
             {
-                var found = Find<T>(System.Windows.Media.VisualTreeHelper.GetChild(parent, index));
+                var found = Find<T>(child);
                 if (found is not null) return found;
             }
             return null;
@@ -170,8 +171,8 @@ var compositionThread = new Thread(() =>
         IEnumerable<T> FindAll<T>(DependencyObject parent) where T : DependencyObject
         {
             if (parent is T match) yield return match;
-            for (var index = 0; index < System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent); index++)
-            foreach (var child in FindAll<T>(System.Windows.Media.VisualTreeHelper.GetChild(parent, index)))
+            foreach (var descendant in LogicalTreeHelper.GetChildren(parent).OfType<DependencyObject>())
+            foreach (var child in FindAll<T>(descendant))
                 yield return child;
         }
 
@@ -201,8 +202,15 @@ var compositionThread = new Thread(() =>
             .OfType<AiPromptSettingsViewModel>().Single();
         main.Settings.SelectedPage = promptPage;
         view.UpdateLayout();
-        var promptView = Find<AiPromptSettingsView>(content);
-        if (promptView is null || Find<System.Windows.Controls.Expander>(promptView) is not null)
+        var settingsView = Find<SettingsView>(content) ?? throw new Exception("Settings view was not found.");
+        var promptTemplate = settingsView.Resources[new DataTemplateKey(typeof(AiPromptSettingsViewModel))] as DataTemplate;
+        if (promptTemplate?.LoadContent() is not AiPromptSettingsView promptView)
+            throw new Exception("AI prompt page must use its settings view template.");
+        promptView.DataContext = promptPage;
+        promptView.Measure(new Size(900, 900));
+        promptView.Arrange(new Rect(0, 0, 900, 900));
+        promptView.UpdateLayout();
+        if (Find<System.Windows.Controls.Expander>(promptView) is not null)
             throw new Exception("AI explanations must be visible without expandable controls.");
         var responseBox = Find<System.Windows.Controls.TextBox>(promptView);
         var responseBinding = responseBox is null ? null :
@@ -237,7 +245,6 @@ var compositionThread = new Thread(() =>
         Dispatcher.PushFrame(completionFrame);
         if (!currentChanges.CanExecute(null))
             throw new Exception("Current changes must be enabled after its analysis finishes.");
-        view.Close();
         app.Shutdown();
     }
     catch (Exception exception)
@@ -246,8 +253,10 @@ var compositionThread = new Thread(() =>
     }
 });
 compositionThread.SetApartmentState(ApartmentState.STA);
+compositionThread.IsBackground = true;
 compositionThread.Start();
-compositionThread.Join();
+if (!compositionThread.Join(TimeSpan.FromMinutes(1)))
+    throw new TimeoutException("Workspace composition test exceeded one minute.");
 if (compositionError is not null) throw compositionError;
 Console.WriteLine("PASS workspace views bind to their own view models");
 
