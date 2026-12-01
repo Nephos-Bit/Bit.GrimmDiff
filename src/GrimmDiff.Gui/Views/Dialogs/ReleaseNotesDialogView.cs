@@ -1,12 +1,13 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using GrimmDiff.Gui.Abstracts.Models;
 
 namespace GrimmDiff.Gui.Views.Dialogs;
 
 public static class ReleaseNotesDialogView
 {
-    public static void Show(string title, string notes)
+    public static void Show(string title, IReadOnlyList<ReleaseNoteEntryModel> notes)
     {
         var dialog = new Window
         {
@@ -37,20 +38,35 @@ public static class ReleaseNotesDialogView
         };
         root.Children.Add(heading);
 
-        var content = new TextBlock
+        var content = new StackPanel();
+        foreach (var note in notes)
         {
-            Text = notes,
-            TextWrapping = TextWrapping.Wrap,
-            FontSize = 16,
-            LineHeight = 24,
-            Margin = new Thickness(0, 0, 0, 24)
-        };
+            content.Children.Add(new TextBlock
+            {
+                Text = note.Title,
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 16,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 0, 0, 8)
+            });
+            var description = new TextBlock
+            {
+                Text = note.Description,
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 14,
+                LineHeight = 22,
+                Margin = new Thickness(0, 0, 0, 24)
+            };
+            description.SetResourceReference(TextBlock.ForegroundProperty, "Secondary");
+            content.Children.Add(description);
+        }
         var scrollViewer = new ScrollViewer
         {
             Content = content,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            MaxHeight = 460
+            MaxHeight = 460,
+            Margin = new Thickness(0, 0, 0, 24)
         };
         Grid.SetRow(scrollViewer, 1);
         root.Children.Add(scrollViewer);

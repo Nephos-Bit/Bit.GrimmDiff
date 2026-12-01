@@ -1,3 +1,5 @@
+using GrimmDiff.Gui.Abstracts.Models;
+
 namespace GrimmDiff.Gui.Abstracts.Services;
 
 public interface IUserDialogService
@@ -6,5 +8,5 @@ public interface IUserDialogService
     string? Ask(string title, string prompt);
     bool Confirm(string title, string message);
     void ShowInformation(string title, string message);
-    void ShowReleaseNotes(string title, string notes);
+    void ShowReleaseNotes(string title, IReadOnlyList<ReleaseNoteEntryModel> notes);
 }

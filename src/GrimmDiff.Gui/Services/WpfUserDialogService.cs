@@ -1,4 +1,5 @@
 using System.Windows;
+using GrimmDiff.Gui.Abstracts.Models;
 using GrimmDiff.Gui.Abstracts.Services;
 using GrimmDiff.Gui.Views.Dialogs;
 using Microsoft.Win32;
@@ -30,7 +31,7 @@ public sealed class WpfUserDialogService : IUserDialogService
             MessageBoxImage.Information);
     }
 
-    public void ShowReleaseNotes(string title, string notes)
+    public void ShowReleaseNotes(string title, IReadOnlyList<ReleaseNoteEntryModel> notes)
     {
         ReleaseNotesDialogView.Show(title, notes);
     }

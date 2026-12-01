@@ -34,9 +34,10 @@ The archive is created under `artifacts/`.
 ## Create a release and updates
 
 1. Choose a three-part SemVer version, for example `1.2.0`.
-2. Create and push the matching tag: `git tag v1.2.0` and `git push origin v1.2.0`.
-3. The GitHub Actions **Release** workflow builds the .NET 11 application, creates Velopack packages, and publishes the GitHub Release.
-4. Download and test `GrimmDiff-Setup.exe` from the release. Future versions are then offered by the app on startup.
+2. Before tagging, check `ReleaseNotes.md` against the changes since the last SemVer tag. Keep three to six matching entries in each language section; each entry needs a short `###` heading and an explanatory paragraph. Validate it with `./scripts/Test-ReleaseNotes.ps1 -Path "$PWD/ReleaseNotes.md" -Version 1.2.0`.
+3. Create and push the matching tag: `git tag v1.2.0` and `git push origin v1.2.0`.
+4. The GitHub Actions **Release** workflow builds the .NET 11 application, creates Velopack packages, and publishes the GitHub Release. It then prepares an empty bilingual notes file for the next patch version.
+5. Download and test `GrimmDiff-Setup.exe` from the release. Future versions are then offered by the app on startup.
 
 For a local package or a release recovery, install the matching Velopack CLI version and run:
 

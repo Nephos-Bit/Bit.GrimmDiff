@@ -1,8 +1,9 @@
 namespace GrimmDiff.Gui.Abstracts.Models;
 
-public sealed record ReleaseNotesModel(string Version, string German, string English)
+public sealed record ReleaseNotesModel(string Version, IReadOnlyList<ReleaseNoteEntryModel> German,
+    IReadOnlyList<ReleaseNoteEntryModel> English)
 {
-    public string ForLanguage(string language)
+    public IReadOnlyList<ReleaseNoteEntryModel> ForLanguage(string language)
     {
         return language == "Deutsch" ? German : English;
     }

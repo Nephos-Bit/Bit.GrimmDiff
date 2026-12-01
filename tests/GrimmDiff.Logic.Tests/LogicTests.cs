@@ -42,19 +42,38 @@ Test("release notes parse bilingual sections", () =>
 
                          ## Deutsch
 
-                         - Neue Ansicht für Änderungen.
-                         - Verbesserte Update-Hinweise.
-                         - Wichtige Fehlerbehebungen.
+                         ### Neue Ansicht
+
+                         Änderungen werden übersichtlicher angezeigt.
+
+                         ### Verbesserte Update-Hinweise
+
+                         Neue Versionen sind leichter zu erkennen.
+
+                         ### Fehlerbehebungen
+
+                         Wichtige Fehler wurden behoben.
 
                          ## English
 
-                         - New view for changes.
-                         - Improved update notices.
-                         - Important bug fixes.
+                         ### New view
+
+                         Changes are easier to inspect.
+
+                         ### Improved update notices
+
+                         New versions are easier to notice.
+
+                         ### Bug fixes
+
+                         Important bugs have been fixed.
                          """;
     var parsed = ReleaseNotesReaderService.Parse(notes) ?? throw new Exception("Expected valid release notes.");
-    if (parsed.Version != "1.2.3" || !parsed.ForLanguage("Deutsch").Contains("Neue Ansicht") ||
-        !parsed.ForLanguage("English").Contains("New view")) throw new Exception("Expected localized notes.");
+    if (parsed.Version != "1.2.3" || parsed.ForLanguage("Deutsch").Count != 3 ||
+        parsed.ForLanguage("Deutsch")[0].Title != "Neue Ansicht" ||
+        parsed.ForLanguage("Deutsch")[0].Description != "Änderungen werden übersichtlicher angezeigt." ||
+        parsed.ForLanguage("English")[0].Title != "New view")
+        throw new Exception("Expected localized, structured notes.");
 });
 Test("release notes reject malformed content", () =>
 {
@@ -63,13 +82,51 @@ Test("release notes reject malformed content", () =>
 
                          ## Deutsch
 
-                         - Nur ein Punkt.
+                         ### Ein Punkt
+
+                         Nur eine Beschreibung.
 
                          ## English
 
-                         - Only one item.
+                         ### One item
+
+                         Only one description.
                          """;
     if (ReleaseNotesReaderService.Parse(notes) is not null) throw new Exception("Expected malformed notes to be ignored.");
+});
+Test("release notes require a description for every heading", () =>
+{
+    const string notes = """
+                         # GrimmDiff 1.2.3
+
+                         ## Deutsch
+
+                         ### Erste Änderung
+
+                         Eine Erklärung.
+
+                         ### Zweite Änderung
+
+                         ### Dritte Änderung
+
+                         Eine weitere Erklärung.
+
+                         ## English
+
+                         ### First change
+
+                         An explanation.
+
+                         ### Second change
+
+                         Another explanation.
+
+                         ### Third change
+
+                         One more explanation.
+                         """;
+    if (ReleaseNotesReaderService.Parse(notes) is not null)
+        throw new Exception("Expected entries without explanations to be rejected.");
 });
 Test("ticket links resolve all supported providers", () =>
 {
