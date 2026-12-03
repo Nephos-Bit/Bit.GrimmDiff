@@ -458,4 +458,170 @@ Test("render document preserves marker offsets when appending a page", () =>
         document.LineNumbers.Last() != new DiffLineNumbersModel(2, null) || document.NextPage is not null)
         throw new Exception("Expected appended render document.");
 });
+Test("dashboard excludes credentials and validates AI evidence", () =>
+{
+    if (!RepoDashboardSafetyPolicy.IsProtected("src/.env.local") ||
+        !RepoDashboardSafetyPolicy.ContainsCredential("password=abcdefghijklmnop") ||
+        RepoDashboardSafetyPolicy.IsProtected("src/Service.cs"))
+        throw new Exception("Dashboard safety policy did not identify sensitive content and paths.");
+    var file = new RepoDashboardFileModel("src/Service.cs", "class Service {}\nclass Store {}");
+    var inventory = RepoDashboardHierarchyBuilder.Prepare(
+        new RepoDashboardInventoryModel("C:/repo", "snapshot", 1, [file], []));
+    var client = new FakeCodexCliClient([
+        """
+        {"currentArchitecture":"Service to store","recommendedArchitecture":"Separate persistence","nodes":[{"id":"service","label":"Service","kind":"service","path":"src/Service.cs","line":1},{"id":"invented","label":"Invented","kind":"service","path":"missing.cs","line":1}],"edges":[{"sourceId":"service","targetId":"invented","label":"calls","path":"src/Service.cs","line":1}],"insights":[{"kind":"performance","title":"Repeated load","detail":"Possible repeated work","impact":"May slow requests","path":"src/Service.cs","line":2,"sourceId":"service","targetId":""},{"kind":"leak","title":"Unsupported target","detail":"Possible flow","impact":"Unknown","path":"src/Service.cs","line":2,"sourceId":"service","targetId":"invented"},{"kind":"leak","title":"Unsupported","detail":"No evidence","impact":"Unknown","path":"src/Service.cs","line":99,"sourceId":"service","targetId":""}]}
+        """,
+        """{"modules":[{"moduleId":"src","name":"Application Operations"},{"moduleId":"missing","name":"Invented Module"}]}"""
+    ]);
+    var result = new CodexRepoDashboardAdapter(client, client).AnalyzeAsync(inventory, "en")
+        .GetAwaiter().GetResult();
+    if (result.Nodes.Count != 1 || result.Edges.Count != 0 || result.Insights.Count != 2 ||
+        result.Insights[0].SourceNodeId != "0:service" || result.Insights[0].TargetNodeId is not null ||
+        result.Insights[1].SourceNodeId != "0:service" || result.Insights[1].TargetNodeId is not null ||
+        result.AnalyzedFiles != 1 || !client.Prompts.First().Contains("src/Service.cs") ||
+        !client.Prompts.First().Contains("\"moduleId\":\"src\"", StringComparison.Ordinal) ||
+        result.ModuleNames.Count != 1 || result.ModuleNames[0].Name != "Application Operations" ||
+        !client.Prompts.Last().Contains("MODULE_CATALOG_JSON", StringComparison.Ordinal))
+        throw new Exception("Dashboard must retain only source-backed AI findings.");
+    using var schema = JsonDocument.Parse(client.Schemas.First());
+    if (!schema.RootElement.GetProperty("properties").TryGetProperty("nodes", out _) ||
+        !schema.RootElement.GetProperty("properties").GetProperty("insights").GetProperty("items")
+            .GetProperty("properties").TryGetProperty("sourceId", out _))
+        throw new Exception("Dashboard must request a structured graph response.");
+});
+Test("dashboard structure distinguishes test paths from production code", () =>
+{
+    var excluded = new[]
+    {
+        "tests/GrimmDiff.Logic.Tests/LogicTests.cs", "src/App.Tests/App.Tests.csproj",
+        "src/App/ServiceTests.cs", "src/ui/Card.test.tsx", "src/pkg/worker_test.go",
+        "src/pkg/test_worker.py", "src/test/java/App.java", "src/IntegrationTests/Runner.cs",
+        ".github/workflows/test.yml"
+    };
+    var included = new[] { "src/contest/Result.cs", "src/TestAdapter.cs", "src/App/Service.cs" };
+    if (excluded.Any(path => !RepoDashboardStructurePolicy.IsTestPath(path)) ||
+        included.Any(RepoDashboardStructurePolicy.IsTestPath))
+        throw new Exception("Test detection must not hide production files with similar names.");
+});
+Test("dashboard summarizes large repositories without claiming complete flows", () =>
+{
+    var files = new[]
+    {
+        new RepoDashboardFileModel("src/One.cs", new string('a', 70_000)),
+        new RepoDashboardFileModel("src/Two.cs", new string('b', 70_000))
+    };
+    var client = new FakeCodexCliClient([
+        """
+        {"currentArchitecture":"First module","recommendedArchitecture":"First improvement","nodes":[{"id":"one","label":"One","kind":"module","path":"src/One.cs","line":1}],"edges":[],"insights":[]}
+        """,
+        """
+        {"currentArchitecture":"Second module","recommendedArchitecture":"Second improvement","nodes":[{"id":"two","label":"Two","kind":"module","path":"src/Two.cs","line":1}],"edges":[],"insights":[]}
+        """,
+        """{"currentArchitecture":"Two modules","recommendedArchitecture":"Separate boundaries"}""",
+        """{"modules":[{"moduleId":"src","name":"Source Processing"}]}"""
+    ]);
+    var inventory = RepoDashboardHierarchyBuilder.Prepare(
+        new RepoDashboardInventoryModel("C:/repo", "snapshot", 2, files, []));
+    var result = new CodexRepoDashboardAdapter(client, client).AnalyzeAsync(inventory, "en")
+        .GetAwaiter().GetResult();
+    if (client.Prompts.Count != 4 || result.Nodes.Count != 2 || result.CurrentArchitecture != "Two modules" ||
+        result.ModuleNames.Single().Name != "Source Processing" ||
+        result.Diagnostic?.Contains("cross-part", StringComparison.Ordinal) != true)
+        throw new Exception("Large repositories must be summarized with explicit cross-part coverage limits.");
+});
+Test("dashboard hierarchy groups files by manifests and keeps external systems separate", () =>
+{
+    var inventory = new RepoDashboardInventoryModel("C:/repo", "snapshot", 5,
+        [new("src/App/App.csproj", "<Project />"), new("src/App/Client.cs", "class Client {}"),
+            new("src/Data/Data.csproj", "<Project />"), new("src/Data/Store.cs", "class Store {}"),
+            new("docs/guide.md", "Guide")], []);
+    var evidence = new RepoDashboardEvidenceModel("src/App/Client.cs", 1);
+    var result = new RepoDashboardResultModel("snapshot", DateTimeOffset.UtcNow, "", "",
+        [new("client", "Client", "service", evidence),
+            new("store", "Store", "adapter", new RepoDashboardEvidenceModel("src/Data/Store.cs", 1)),
+            new("remote", "Remote API", "external service", evidence)], [], [], 5, 5, [], null)
+    {
+        ModuleNames = [new RepoDashboardModuleNameModel("src/App", "Application Workflow"),
+            new RepoDashboardModuleNameModel("unknown", "Unsupported Name")]
+    };
+    var hierarchy = RepoDashboardHierarchyBuilder.Attach(inventory, result);
+    if (!hierarchy.Modules.Any(module => module.Id == "src/App" && module.FileCount == 2 &&
+                                          module.Label == "Application Workflow" && module.RootPath == "src/App") ||
+        !hierarchy.Modules.Any(module => module.Id == "src/Data" && module.FileCount == 2) ||
+        !hierarchy.Modules.Any(module => module.Id == "docs" && module.FileCount == 1) ||
+        !hierarchy.Modules.Any(module => module.Id == "@external") ||
+        hierarchy.Nodes.Single(node => node.Id == "client").ModuleId != "src/App" ||
+        hierarchy.Nodes.Single(node => node.Id == "store").ModuleId != "src/Data" ||
+        hierarchy.Nodes.Single(node => node.Id == "remote").ModuleId != "@external")
+        throw new Exception("Module boundaries must follow manifests, directory fallback and external nodes.");
+});
+Test("dashboard separates source areas below a root package manifest", () =>
+{
+    var inventory = new RepoDashboardInventoryModel("C:/repo", "snapshot", 3,
+        [new("package.json", "{}"), new("src/components/Button.tsx", "export const Button = 1"),
+            new("src/services/api.ts", "export const api = 1")], []);
+    var prepared = RepoDashboardHierarchyBuilder.Prepare(inventory);
+    if (!prepared.Modules.Any(module => module.Id == "src/components") ||
+        !prepared.Modules.Any(module => module.Id == "src/services") ||
+        prepared.Files.Single(file => file.Path == "src/services/api.ts").ModuleId != "src/services")
+        throw new Exception("A root manifest must not collapse distinct source areas into one module.");
+});
+Test("dashboard detail hierarchy keeps hundreds of components reachable in small levels", () =>
+{
+    var module = new RepoDashboardModuleModel("src/App", "Application", "src/App", 300);
+    var evidence = new RepoDashboardEvidenceModel("src/App/Main.cs", 1);
+    var nodes = Enumerable.Range(0, 300).Select(index =>
+        new RepoDashboardNodeModel($"node:{index}", $"Component {index}", "service", evidence)
+        { ModuleId = module.Id }).ToArray();
+    var edges = Enumerable.Range(0, 299).Select(index =>
+        new RepoDashboardEdgeModel($"node:{index}", $"node:{index + 1}", "calls", evidence)).ToArray();
+    var groups = RepoDashboardGroupingPolicy.Build([module], nodes, edges, "en");
+    var roots = groups.Where(group => group.ParentId is null).ToArray();
+    if (roots.Length is < 2 or > RepoDashboardGroupingPolicy.MaximumVisibleGroups ||
+        roots.SelectMany(group => group.NodeIds).Distinct().Count() != nodes.Length)
+        throw new Exception("The first level must contain a complete, bounded partition.");
+    foreach (var group in groups)
+    {
+        var children = groups.Where(child => child.ParentId == group.Id).ToArray();
+        if (children.Length == 0 && group.NodeIds.Count > RepoDashboardGroupingPolicy.MaximumVisibleComponents)
+            throw new Exception("A leaf must fit in the detail view.");
+        if (children.Length > RepoDashboardGroupingPolicy.MaximumVisibleGroups ||
+            children.Length > 0 && !children.SelectMany(child => child.NodeIds)
+                .OrderBy(id => id).SequenceEqual(group.NodeIds.OrderBy(id => id)))
+            throw new Exception("Nested groups must cover their parent without losing components.");
+    }
+    var invalid = new[]
+    {
+        new RepoDashboardGroupSuggestionModel(module.Id, "Duplicate A", nodes.Take(150).Select(node => node.Id).ToArray()),
+        new RepoDashboardGroupSuggestionModel(module.Id, "Duplicate B", nodes.Take(150).Select(node => node.Id).ToArray())
+    };
+    var fallback = RepoDashboardGroupingPolicy.Build([module], nodes, edges, "en", invalid);
+    if (!fallback.Select(group => group.Id).SequenceEqual(groups.Select(group => group.Id)))
+        throw new Exception("Invalid AI assignments must leave the local hierarchy intact.");
+});
+Test("dashboard group names use AI suggestions with local membership checks", () =>
+{
+    var module = new RepoDashboardModuleModel("src/App", "Application", "src/App", 16);
+    var nodes = Enumerable.Range(0, 16).Select(index =>
+        new RepoDashboardNodeModel($"node:{index}", $"Component {index}", "service",
+            new RepoDashboardEvidenceModel($"src/App/{(index < 8 ? "Users" : "Orders")}/Part{index}.cs", 1))
+        { ModuleId = module.Id }).ToArray();
+    var result = new RepoDashboardResultModel("snapshot", DateTimeOffset.UtcNow, "", "",
+        nodes, [], [], 16, 16, [], null) { Modules = [module] };
+    var local = RepoDashboardGroupingPolicy.Build([module], nodes, [], "en");
+    var suggestions = local.Select(group => new
+    {
+        moduleId = module.Id,
+        name = group.Area.Contains("Users") ? "Account Operations" : "Order Handling",
+        nodeIds = group.NodeIds
+    }).ToArray();
+    var client = new FakeCodexCliClient([JsonSerializer.Serialize(new { groups = suggestions })]);
+    var proposed = new CodexRepoDashboardGroupNamingAdapter(client).SuggestAsync(result, local, "en")
+        .GetAwaiter().GetResult();
+    var named = RepoDashboardGroupingPolicy.Build([module], nodes, [], "en", proposed);
+    if (named.Count != 2 || !named.Any(group => group.Label == "Account Operations") ||
+        !named.Any(group => group.Label == "Order Handling") ||
+        !client.Prompts.Single().Contains("COMPONENTS_JSON", StringComparison.Ordinal))
+        throw new Exception("The semantic names must accompany source-based group membership.");
+});
 Environment.ExitCode = failures.Count == 0 ? 0 : 1;

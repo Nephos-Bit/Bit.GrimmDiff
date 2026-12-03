@@ -150,6 +150,8 @@ var compositionThread = new Thread(() =>
         using var provider = services.BuildServiceProvider();
         var view = provider.GetRequiredService<MainView>();
         var main = provider.GetRequiredService<MainViewModel>();
+        app.MainWindow = view;
+        view.Show();
 
         T? Find<T>(DependencyObject parent) where T : DependencyObject
         {
@@ -175,12 +177,273 @@ var compositionThread = new Thread(() =>
         var content = (DependencyObject)view.Content;
         if (view.DataContext != main ||
             ContextPath(Find<WorkspaceView>(content)) != nameof(MainViewModel.Workspace) ||
+            ContextPath(Find<RepoDashboardView>(content)) != nameof(MainViewModel.Dashboard) ||
             ContextPath(Find<RepositoryView>(content)) != nameof(WorkspaceViewModel.Repository) ||
             ContextPath(Find<AnalysisView>(content)) != nameof(WorkspaceViewModel.Analysis) ||
             ContextPath(Find<DiffDocumentView>(content)) != nameof(WorkspaceViewModel.Diff) ||
             ContextPath(Find<CodexAccountView>(content)) != nameof(MainViewModel.Account) ||
             ContextPath(Find<SettingsView>(content)) != nameof(MainViewModel.Settings))
             throw new Exception("Each view must bind to its own view model.");
+        if (!main.IsDiffOpen || main.IsDashboardOpen || main.Workspace.IsDashboardActive)
+            throw new Exception("The diff workspace must be the default view.");
+        view.Measure(new Size(1440, 900));
+        view.Arrange(new Rect(0, 0, 1440, 900));
+        view.UpdateLayout();
+        var repositoryToolbar = Find<RepositoryView>(content) ?? throw new Exception("Repository toolbar missing.");
+        var toolbarButtons = FindAll<System.Windows.Controls.Button>(repositoryToolbar).ToArray();
+        string? ToolbarCommand(System.Windows.Controls.Button button) =>
+            BindingOperations.GetBinding(button, System.Windows.Controls.Button.CommandProperty)?.Path?.Path;
+        if (!toolbarButtons.Any(button => ToolbarCommand(button) == "DataContext.OpenDiffCommand" &&
+                                          ReferenceEquals(button.Command, main.OpenDiffCommand)) ||
+            !toolbarButtons.Any(button => ToolbarCommand(button) == "DataContext.OpenDashboardCommand" &&
+                                          ReferenceEquals(button.Command, main.OpenDashboardCommand)) ||
+            FindAll<System.Windows.Controls.Button>(content).Any(button =>
+                ToolbarCommand(button) is nameof(MainViewModel.OpenDiffCommand) or
+                    nameof(MainViewModel.OpenDashboardCommand)))
+            throw new Exception("Both view buttons must belong to the left repository toolbar.");
+        var workspaceView = Find<WorkspaceView>(content) ?? throw new Exception("Workspace view missing.");
+        var dashboardView = Find<RepoDashboardView>(content) ?? throw new Exception("Dashboard view missing.");
+        if (dashboardView.Visibility != Visibility.Collapsed ||
+            Find<DiffDocumentView>(content)?.Visibility != Visibility.Visible)
+            throw new Exception("The diff view must be visible by default.");
+        main.OpenDashboardCommand.Execute(null);
+        view.UpdateLayout();
+        if (!main.IsDashboardOpen || !main.IsWorkspaceOpen || main.IsSettingsOpen ||
+            !main.Workspace.IsDashboardActive || workspaceView.Visibility != Visibility.Visible ||
+            dashboardView.Visibility != Visibility.Visible ||
+            Find<DiffDocumentView>(content)?.Visibility != Visibility.Collapsed ||
+            Find<RepositoryView>(content)?.Visibility != Visibility.Visible)
+            throw new Exception($"Dashboard navigation must keep the workspace and repository history visible: " +
+                $"workspace={workspaceView.Visibility}, dashboard={dashboardView.Visibility}, " +
+                $"diff={Find<DiffDocumentView>(content)?.Visibility}, " +
+                $"repository={Find<RepositoryView>(content)?.Visibility}.");
+        var evidence = new RepoDashboardEvidenceModel("src/App/Client.cs", 1);
+        var graphViewport = dashboardView.FindName("GraphViewport") as System.Windows.Controls.Grid;
+        var informationSplitter = dashboardView.FindName("InformationSplitter") as System.Windows.Controls.GridSplitter;
+        if (Find<ReviewMascotControl>(dashboardView) is null ||
+            graphViewport?.Background is not SolidColorBrush { Color: var graphColor } ||
+            graphColor != Colors.Transparent || informationSplitter is null ||
+            GridSplitterWidthBindingBehaviorControl.GetTargetColumnIndex(informationSplitter) != 2)
+            throw new Exception("Dashboard must show the mascot, a transparent graph and a resizable information pane.");
+        var dashboardFiles = new[]
+        {
+            new RepoDashboardFileModel("src/App/App.csproj", "<Project />"),
+            new RepoDashboardFileModel("src/App/Client.cs", "class Client {}"),
+            new RepoDashboardFileModel("src/Data/Data.csproj", "<Project />"),
+            new RepoDashboardFileModel("src/Data/Store.cs", "class Store {}")
+        };
+        var dashboardInventory = new RepoDashboardInventoryModel("C:/repo", "snapshot", 4, dashboardFiles, []);
+        var dashboardResult = RepoDashboardHierarchyBuilder.Attach(dashboardInventory,
+            new RepoDashboardResultModel("snapshot", DateTimeOffset.UtcNow, "Current", "Recommended",
+                [new("client", "Client", "service", new("src/App/Client.cs", 1)),
+                    new("helper", "Helper", "component", new("src/App/Client.cs", 1)),
+                    new("store", "Store", "adapter", new("src/Data/Store.cs", 1))],
+                [new("client", "helper", "calls", new("src/App/Client.cs", 1)),
+                    new("helper", "store", "writes", new("src/App/Client.cs", 1))],
+                [new RepoDashboardInsightModel("leak", "Sensitive output", "Error details reach the UI",
+                    "Review output", evidence) { SourceNodeId = "client", TargetNodeId = "store" },
+                    new("performance", "Repeated work", "The same input is parsed twice", "May slow scans",
+                        new RepoDashboardEvidenceModel("src/App/App.csproj", 1)),
+                    new("recommendation", "Separate persistence", "Move storage behind an interface",
+                        "Requires an adapter", evidence)],
+                4, 4, [], null)
+            {
+                ModuleNames = [new RepoDashboardModuleNameModel("src/App", "Application Workflow")]
+            });
+        typeof(RepoDashboardViewModel).GetField("_result", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(main.Dashboard, dashboardResult);
+        typeof(RepoDashboardViewModel).GetMethod("Show", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(main.Dashboard, [dashboardResult]);
+        if (main.Dashboard.GraphNodes.Count != 2 || main.Dashboard.GraphEdges.Count != 1 ||
+            main.Dashboard.VisibleFlows.Count != 0 ||
+            !main.Dashboard.GraphNodes.Any(node => node.Label == "Application Workflow" &&
+                                                  node.Kind.Contains("src/App", StringComparison.Ordinal)) ||
+            main.Dashboard.Leaks.Count != 1 || main.Dashboard.Performance.Count != 1)
+            throw new Exception("Module overview must show connected modules and arrows immediately.");
+        var applicationModule = main.Dashboard.GraphNodes.Single(node => node.Node.ModuleId == "src/App");
+        var dataModule = main.Dashboard.GraphNodes.Single(node => node.Node.ModuleId == "src/Data");
+        if (applicationModule.X >= dataModule.X ||
+            main.Dashboard.GraphEdges.Single().Edge.SourceId != "module:src/App")
+            throw new Exception("Module layout must follow the evidenced source-to-target direction.");
+        main.Dashboard.UpdateGraphViewport(500, 250);
+        if (main.Dashboard.Zoom >= 1 || main.Dashboard.GraphWidth * main.Dashboard.Zoom > 500 ||
+            main.Dashboard.GraphHeight * main.Dashboard.Zoom > 250)
+            throw new Exception("The default module zoom must fit all module cards in the viewport.");
+        var flowsExpander = dashboardView.FindName("FlowsExpander") as System.Windows.Controls.Expander;
+        if (flowsExpander is null || flowsExpander.IsExpanded ||
+            flowsExpander.Header is not System.Windows.Controls.StackPanel)
+            throw new Exception("The flow list must be collapsed by default with its status visible in the header.");
+        flowsExpander.IsExpanded = true;
+        view.UpdateLayout();
+        var dashboardLists = FindAll<System.Windows.Controls.ItemsControl>(dashboardView).ToList();
+        string? ItemsPath(System.Windows.Controls.ItemsControl list) =>
+            BindingOperations.GetBindingExpression(list, System.Windows.Controls.ItemsControl.ItemsSourceProperty)?
+                .ParentBinding.Path?.Path;
+        var expectedLists = new[] { nameof(RepoDashboardViewModel.VisibleFlows),
+            nameof(RepoDashboardViewModel.Leaks), nameof(RepoDashboardViewModel.Performance),
+            nameof(RepoDashboardViewModel.Recommendations), nameof(RepoDashboardViewModel.Exclusions) };
+        if (expectedLists.Any(name => !dashboardLists.Any(list => list.GetType() ==
+                typeof(System.Windows.Controls.ItemsControl) && ItemsPath(list) == name &&
+                list.ItemTemplate is not null)) ||
+            dashboardLists.Any(list => list is System.Windows.Controls.ListBox))
+            throw new Exception("The information pane must use separate ItemsControls without ListBoxes.");
+        var informationScroll = FindAll<System.Windows.Controls.ScrollViewer>(dashboardView)
+            .Single(scroll => System.Windows.Controls.Grid.GetColumn(scroll) == 2);
+        if (informationScroll.HorizontalScrollBarVisibility !=
+            System.Windows.Controls.ScrollBarVisibility.Disabled)
+            throw new Exception("The information pane must not show a horizontal scrollbar.");
+        string?[] TemplateFields(string listName)
+        {
+            var list = dashboardLists.Single(item => ItemsPath(item) == listName);
+            var button = (System.Windows.Controls.Button)list.ItemTemplate.LoadContent();
+            var panel = (System.Windows.Controls.StackPanel)button.Content;
+            return panel.Children.OfType<System.Windows.Controls.TextBlock>()
+                .Select(block => BindingOperations.GetBinding(block,
+                    System.Windows.Controls.TextBlock.TextProperty)?.Path?.Path).ToArray();
+        }
+        if (!TemplateFields(nameof(RepoDashboardViewModel.VisibleFlows))
+                .SequenceEqual(["Endpoints", "Edge.Label", "Evidence"]))
+            throw new Exception("Flow list must show its heading, relation and evidence in order.");
+        var insightLists = new[] { nameof(RepoDashboardViewModel.Leaks),
+            nameof(RepoDashboardViewModel.Performance), nameof(RepoDashboardViewModel.Recommendations) }
+            .Select(name => dashboardLists.Single(item => ItemsPath(item) == name)).ToArray();
+        if (insightLists.Select(list => list.ItemTemplate).Distinct().Count() != 1)
+            throw new Exception("Leaks, performance suspicions and recommendations must share one item template.");
+        foreach (var list in insightLists)
+        {
+            if (list.ItemTemplate.LoadContent() is not System.Windows.Controls.Expander expander ||
+                expander.Content is not System.Windows.Controls.StackPanel detail ||
+                detail.Children.OfType<System.Windows.Controls.TextBlock>().Count() != 3 ||
+                detail.Children.OfType<System.Windows.Controls.ItemsControl>().SingleOrDefault() is not
+                    System.Windows.Controls.ItemsControl moduleLinks ||
+                BindingOperations.GetBinding(moduleLinks,
+                    System.Windows.Controls.ItemsControl.ItemsSourceProperty)?.Path?.Path != "ModuleLinks" ||
+                moduleLinks.ItemTemplate.LoadContent() is not System.Windows.Controls.Button moduleButton ||
+                BindingOperations.GetBinding(moduleButton,
+                    System.Windows.Controls.Button.CommandProperty)?.Path?.Path !=
+                    "DataContext.NavigateToInsightModuleCommand" ||
+                BindingOperations.GetBinding((System.Windows.Controls.TextBlock)detail.Children[0],
+                    System.Windows.Controls.TextBlock.TextProperty)?.Path?.Path != "Detail")
+                throw new Exception("Each finding must expand its detail, impact and evidence in place.");
+            expander.IsExpanded = true;
+            if (!expander.IsExpanded) throw new Exception("Finding details must be expandable.");
+        }
+        main.Dashboard.SelectNodeCommand.Execute(main.Dashboard.GraphNodes.Single(node => node.Node.ModuleId == "src/App"));
+        if (main.Dashboard.GraphEdges.Count != 1 || main.Dashboard.VisibleFlows.Count != 2 ||
+            !main.Dashboard.CanOpenSelectedModule)
+            throw new Exception("Selecting a module must show only its related flows.");
+        var flow = main.Dashboard.VisibleFlows.Single(item => item.Edge.Label == "writes");
+        if (flow.Endpoints != "Helper → Store" || flow.Evidence != "src/App/Client.cs:1")
+            throw new Exception("Flow list must expose source, target, relation and evidence separately.");
+        main.Dashboard.SelectFlowCommand.Execute(flow);
+        if (!main.Dashboard.FlowDetail.Contains("Store", StringComparison.Ordinal) ||
+            !main.Dashboard.FlowDetail.Contains("src/App/Client.cs:1", StringComparison.Ordinal))
+            throw new Exception("Individual data flows must show a readable, cited detail.");
+        main.Dashboard.OpenSelectedModuleCommand.Execute(null);
+        if (!main.Dashboard.IsModuleOpen || main.Dashboard.GraphNodes.Count != 2 ||
+            main.Dashboard.GraphEdges.Count != 1 || main.Dashboard.VisibleFlows.Count != 0 ||
+            main.Dashboard.Zoom is <= 0 or > 1 ||
+            main.Dashboard.GraphNodes.Single(node => node.Node.Id == "client").X >=
+            main.Dashboard.GraphNodes.Single(node => node.Node.Id == "helper").X)
+            throw new Exception("Opening a module must show internal arrows before a component is selected.");
+        main.Dashboard.SelectNodeCommand.Execute(main.Dashboard.GraphNodes.Single(node => node.Node.Id == "client"));
+        if (main.Dashboard.GraphEdges.Count != 1 || main.Dashboard.VisibleFlows.Count != 1)
+            throw new Exception("Selecting a component must show only its internal flows.");
+        main.Dashboard.NavigateBreadcrumbCommand.Execute(main.Dashboard.Breadcrumbs[0]);
+        if (main.Dashboard.IsModuleOpen || main.Dashboard.GraphNodes.Count != 2 || main.Dashboard.GraphEdges.Count != 1)
+            throw new Exception("Back navigation must restore the selected module overview.");
+        if (main.Dashboard.GraphWidth * main.Dashboard.Zoom > 500)
+            throw new Exception("Returning to modules must restore a zoom that fits the overview.");
+        var leakLinks = main.Dashboard.Leaks.Single().ModuleLinks;
+        if (leakLinks.Count != 2 || leakLinks[0].ModuleId != "src/App" ||
+            leakLinks[1].ModuleId != "src/Data" ||
+            main.Dashboard.Performance.Single().ModuleLinks.Single().ModuleId != "src/App" ||
+            main.Dashboard.Recommendations.Single().ModuleLinks.Count != 0)
+            throw new Exception("Findings must link only their evidenced source and target modules.");
+        RepoDashboardGraphNodeModel? focusedNode = null;
+        main.Dashboard.GraphNodeFocusRequested += node => focusedNode = node;
+        main.Dashboard.NavigateToInsightModuleCommand.Execute(leakLinks[1]);
+        if (main.Dashboard.IsModuleOpen || focusedNode?.Node.ModuleId != "src/Data" ||
+            !main.Dashboard.GraphNodes.Single(node => node.Node.ModuleId == "src/Data").IsSelected ||
+            main.Dashboard.Zoom < 0.75 || main.Dashboard.Leaks.Single().ModuleLinks.Count != 2)
+            throw new Exception("Finding links must select and focus the module without closing the finding.");
+        var layoutEvidence = new RepoDashboardEvidenceModel("src/flow.cs", 1);
+        var layoutNodes = new[]
+        {
+            new RepoDashboardNodeModel("module:a", "Input", "module", layoutEvidence) { ModuleId = "a" },
+            new RepoDashboardNodeModel("module:b", "Processing", "module", layoutEvidence) { ModuleId = "b" },
+            new RepoDashboardNodeModel("module:c", "Review", "module", layoutEvidence) { ModuleId = "c" },
+            new RepoDashboardNodeModel("module:d", "Isolated", "module", layoutEvidence) { ModuleId = "d" }
+        };
+        var layoutEdges = new[]
+        {
+            new RepoDashboardEdgeModel("module:a", "module:b", "flows", layoutEvidence),
+            new RepoDashboardEdgeModel("module:b", "module:c", "flows", layoutEvidence),
+            new RepoDashboardEdgeModel("module:c", "module:b", "flows", layoutEvidence)
+        };
+        var semanticLayout = RepoDashboardGraphLayout.Arrange(layoutNodes, layoutEdges, null, true)
+            .ToDictionary(node => node.Node.Id);
+        if (semanticLayout["module:a"].X >= semanticLayout["module:b"].X ||
+            semanticLayout["module:b"].X != semanticLayout["module:c"].X ||
+            semanticLayout["module:d"].Y <= semanticLayout["module:c"].Y)
+            throw new Exception("Connected modules, cycles and isolated modules need distinct layout positions.");
+        var complexModule = new RepoDashboardModuleModel("src/Complex", "Workflow", "src/Complex", 30);
+        var complexEvidence = new RepoDashboardEvidenceModel("src/Complex/Main.cs", 1);
+        var complexNodes = Enumerable.Range(0, 30).Select(index =>
+            new RepoDashboardNodeModel($"complex:{index}", $"Component {index}", "service", complexEvidence)
+            { ModuleId = complexModule.Id }).ToArray();
+        var complexEdges = Enumerable.Range(0, 29).Select(index =>
+            new RepoDashboardEdgeModel($"complex:{index}", $"complex:{index + 1}", "calls", complexEvidence))
+            .ToArray();
+        var complexResult = new RepoDashboardResultModel("complex", DateTimeOffset.UtcNow, "", "",
+            complexNodes, complexEdges, [], 30, 30, [], null) { Modules = [complexModule] };
+        typeof(RepoDashboardViewModel).GetField("_result", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(main.Dashboard, complexResult);
+        typeof(RepoDashboardViewModel).GetMethod("Show", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(main.Dashboard, [complexResult]);
+        main.Dashboard.SelectNodeCommand.Execute(main.Dashboard.GraphNodes.Single());
+        main.Dashboard.OpenSelectedModuleCommand.Execute(null);
+        if (main.Dashboard.GraphNodes.Count is < 2 or > 8 ||
+            main.Dashboard.GraphNodes.Any(node => !node.IsGroup) || main.Dashboard.GraphWidth > 1500)
+            throw new Exception("Complex module detail must open as a bounded group overview.");
+        main.Dashboard.SelectNodeCommand.Execute(main.Dashboard.GraphNodes[0]);
+        if (!main.Dashboard.CanOpenSelectedModule || main.Dashboard.VisibleFlows.Count == 0)
+            throw new Exception("A selected group must expose its related flows and be openable.");
+        main.Dashboard.OpenSelectedModuleCommand.Execute(null);
+        if (main.Dashboard.GraphNodes.Count > 12 || main.Dashboard.GraphNodes.Any(node => node.IsGroup) ||
+            main.Dashboard.Breadcrumbs.Count != 3 ||
+            main.Dashboard.Breadcrumbs[0].IsCurrent ||
+            main.Dashboard.Breadcrumbs[1].Label != "Workflow" ||
+            !main.Dashboard.Breadcrumbs[2].IsCurrent)
+            throw new Exception("Opening a group must reveal a compact detail level with breadcrumbs.");
+        var breadcrumbTrail = dashboardView.FindName("BreadcrumbTrail") as System.Windows.Controls.ItemsControl;
+        if (breadcrumbTrail?.ItemsSource != main.Dashboard.Breadcrumbs ||
+            breadcrumbTrail.ItemTemplate is null)
+            throw new Exception("The module location must render as an interactive breadcrumb trail.");
+        var breadcrumbTemplate = breadcrumbTrail.ItemTemplate.LoadContent() as System.Windows.Controls.StackPanel;
+        var breadcrumbButton = breadcrumbTemplate?.Children.OfType<System.Windows.Controls.Button>().SingleOrDefault();
+        if (breadcrumbButton is null ||
+            BindingOperations.GetBinding(breadcrumbButton, System.Windows.Controls.Button.CommandProperty)?
+                .Path?.Path != "DataContext.NavigateBreadcrumbCommand" ||
+            BindingOperations.GetBinding(breadcrumbButton,
+                System.Windows.Controls.Button.CommandParameterProperty) is null)
+            throw new Exception("Ancestor breadcrumbs must invoke the level navigation command.");
+        main.Dashboard.NavigateBreadcrumbCommand.Execute(main.Dashboard.Breadcrumbs[1]);
+        if (main.Dashboard.GraphNodes.Count is < 2 or > 8 ||
+            !main.Dashboard.IsModuleOpen || main.Dashboard.Breadcrumbs.Count != 2)
+            throw new Exception("Back navigation must restore the group overview one level at a time.");
+        main.Dashboard.OpenSelectedModuleCommand.Execute(null);
+        main.Dashboard.NavigateBreadcrumbCommand.Execute(main.Dashboard.Breadcrumbs[0]);
+        if (main.Dashboard.IsModuleOpen || main.Dashboard.Breadcrumbs.Count != 1 ||
+            main.Dashboard.GraphNodes.Count != 1)
+            throw new Exception("The root breadcrumb must jump directly to the module overview.");
+        main.OpenDiffCommand.Execute(null);
+        view.UpdateLayout();
+        if (main.IsDashboardOpen || !main.IsWorkspaceOpen || main.Workspace.IsDashboardActive ||
+            !main.IsDiffOpen || dashboardView.Visibility != Visibility.Collapsed ||
+            Find<DiffDocumentView>(content)?.Visibility != Visibility.Visible ||
+            Find<RepositoryView>(content)?.Visibility != Visibility.Visible)
+            throw new Exception("The diff toolbar button must restore the default workspace view.");
         main.OpenSettingsCommand.Execute(null);
         if (!main.IsSettingsOpen || main.IsWorkspaceOpen)
             throw new Exception("Settings navigation must show the settings view.");
@@ -271,3 +534,66 @@ if (preferences.Approvals.Count != 1 || !preferences.Approvals[0].RepositoryId.S
         StringComparison.OrdinalIgnoreCase))
     throw new Exception("Revoking a repository must preserve approvals for sibling paths.");
 Console.WriteLine("PASS AI approval reuse and repository-scoped revocation");
+dialogs.Answers.Enqueue("ALLOW");
+var dashboardInventory = new RepoDashboardInventoryModel(firstRepository, "snapshot", 1,
+    [new RepoDashboardFileModel("src/Service.cs", "class Service {}")], []);
+if (!consent.ApproveDashboard(dashboardInventory) || !consent.ApproveDashboard(dashboardInventory) ||
+    dialogs.Questions != 3 || preferences.Approvals.Count != 2)
+    throw new Exception("Dashboard approval must be separate from diff approval and reused per repository.");
+consent.Revoke(firstRepository);
+if (preferences.Approvals.Count != 1)
+    throw new Exception("Revocation must remove the dashboard approval.");
+Console.WriteLine("PASS dashboard approval is separate and revocable");
+
+var cacheTestRoot = Path.Combine(Path.GetTempPath(), "GrimmDiff-dashboard-cache-" + Guid.NewGuid().ToString("N"));
+var cacheRepository = Path.Combine(cacheTestRoot, "repository");
+var cacheDirectory = Path.Combine(cacheTestRoot, "saved-results");
+Directory.CreateDirectory(cacheRepository);
+try
+{
+    var cache = new RepoDashboardCacheService(cacheDirectory);
+    var savedResult = new RepoDashboardResultModel("snapshot-one", DateTimeOffset.UtcNow,
+        "Observed architecture", "Suggested architecture",
+        [new RepoDashboardNodeModel("source", "Source", "service",
+            new RepoDashboardEvidenceModel("src/Service.cs", 1)) { ModuleId = "src" }], [],
+        [new RepoDashboardInsightModel("performance", "Repeated work", "Static suspicion", "May be slow",
+            new RepoDashboardEvidenceModel("src/Service.cs", 1)) { SourceNodeId = "source" }],
+        2, 2, [], null)
+    {
+        Modules = [new RepoDashboardModuleModel("src", "Source Processing", "src", 2)]
+    };
+    await cache.SaveAsync(cacheRepository, savedResult);
+    var restored = await new RepoDashboardCacheService(cacheDirectory).LoadAsync(cacheRepository);
+    if (restored?.SnapshotId != "snapshot-one" ||
+        restored.Modules.Single().Label != "Source Processing" ||
+        restored.Insights.Single().SourceNodeId != "source" ||
+        await cache.LoadAsync(Path.Combine(cacheTestRoot, "another-repository")) is not null ||
+        Directory.EnumerateFiles(cacheRepository, "*", SearchOption.AllDirectories).Any())
+        throw new Exception("Dashboard results must survive a new cache instance without writing into the repository.");
+    var cacheFile = Directory.GetFiles(cacheDirectory, "*.json").Single();
+    var legacyCache = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(cacheFile))!.AsObject();
+    var legacyInsight = legacyCache["Result"]!["Insights"]!.AsArray()[0]!.AsObject();
+    legacyInsight.Remove("SourceNodeId");
+    legacyInsight.Remove("TargetNodeId");
+    await File.WriteAllTextAsync(cacheFile, legacyCache.ToJsonString());
+    if ((await cache.LoadAsync(cacheRepository))?.Insights.Single().SourceNodeId is not null)
+        throw new Exception("Older dashboard results must load without insight node references.");
+    legacyCache["Version"] = 1;
+    await File.WriteAllTextAsync(cacheFile, legacyCache.ToJsonString());
+    if (await cache.LoadAsync(cacheRepository) is not null)
+        throw new Exception("Dashboard results created before test filtering must require a new scan.");
+    await File.WriteAllTextAsync(cacheFile, "broken JSON");
+    if (await cache.LoadAsync(cacheRepository) is not null)
+        throw new Exception("A damaged dashboard cache must be ignored.");
+    var rejectedInsideRepository = false;
+    try { await cache.SaveAsync(cacheTestRoot, savedResult); }
+    catch (InvalidOperationException) { rejectedInsideRepository = true; }
+    if (!rejectedInsideRepository)
+        throw new Exception("Dashboard cache must never be written beneath the repository root.");
+}
+finally
+{
+    if (cacheTestRoot.StartsWith(Path.GetFullPath(Path.GetTempPath()), StringComparison.OrdinalIgnoreCase))
+        Directory.Delete(cacheTestRoot, true);
+}
+Console.WriteLine("PASS dashboard results persist outside each repository and reload safely");

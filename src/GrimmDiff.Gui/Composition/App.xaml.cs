@@ -53,6 +53,11 @@ public partial class App : System.Windows.Application
         services.AddSingleton<IRepositoryCommandsPort>(provider => provider.GetRequiredService<GitCliRepositoryCommandsAdapter>());
         services.AddSingleton<IRepositoryClonerPort>(provider => provider.GetRequiredService<GitCliRepositoryCommandsAdapter>());
         services.AddSingleton<IRepositoryDiffReaderPort, GitCliDiffReaderAdapter>();
+        services.AddSingleton<IRepoDashboardInventoryPort, GitCliRepoDashboardInventoryAdapter>();
+        services.AddSingleton<IRepoDashboardProviderPort, CodexRepoDashboardAdapter>();
+        services.AddSingleton<IRepoDashboardGroupNamingPort, CodexRepoDashboardGroupNamingAdapter>();
+        services.AddSingleton<RepoDashboardService>();
+        services.AddSingleton<RepoDashboardCacheService>();
         services.AddSingleton<ICodexSessionClientPort, CodexCliClientAdapter>();
         services.AddSingleton<ICodexStructuredRunnerPort, CodexCliStructuredRunnerAdapter>();
         services.AddSingleton<LocalHeuristicDiffAnalysisService>();
@@ -78,6 +83,7 @@ public partial class App : System.Windows.Application
         services.AddSingleton<DiffDocumentViewModel>();
         services.AddSingleton<CodexAccountViewModel>();
         services.AddSingleton<AnalysisWorkspaceViewModel>();
+        services.AddSingleton<RepoDashboardViewModel>();
         services.AddSingleton<WorkspaceViewModel>();
         services.AddSingleton<AppearanceSettingsViewModel>();
         services.AddSingleton<MascotSettingsViewModel>();

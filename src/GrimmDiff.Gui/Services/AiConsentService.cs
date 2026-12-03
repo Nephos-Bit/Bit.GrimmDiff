@@ -14,8 +14,8 @@ public sealed class AiConsentService(PreferencesStateService preferences, IUserD
     {
         var german = preferences.Language == "Deutsch";
         var confirmation = dialogs.Ask(german ? "KI-Risikohinweis" : "AI risk notice", german
-            ? "Die Anwendung hat Zugriff auf das von dir geöffnete lokale Git-Repository. Die optionale KI-Analyse benötigt eine separate Repository-Freigabe. Vor jeder Analyse zeigt die Anwendung Umfang und ausgeschlossene Abschnitte; sensible, binäre und zu große Änderungen bleiben lokal. Die KI wird im angemeldeten ChatGPT-Workspace ausgeführt; sie hat keinen freien Lesezugriff auf weitere Repository-Dateien.\n\nTippe ACCEPT, um die Anwendung zu verwenden."
-            : "The application can access the local Git repository you open. Optional AI analysis requires separate repository approval. Before every analysis, the application shows the scope and excluded sections; sensitive, binary, and oversized changes stay local. AI runs in your signed-in ChatGPT workspace and has no unrestricted access to other repository files.\n\nType ACCEPT to use the application.");
+            ? "Die Anwendung hat Zugriff auf das von dir geöffnete lokale Git-Repository. Diff-Analyse und Dashboard benötigen getrennte KI-Freigaben. Die Diff-Analyse zeigt vor jedem Lauf die übertragbaren Abschnitte. Das Dashboard sendet nach einmaliger Repository-Freigabe auch künftig hinzugefügte zulässige Quelltextdateien; geschützte und zu große Dateien bleiben ausgeschlossen. Die KI läuft im angemeldeten ChatGPT-Workspace und hat keinen freien Lesezugriff auf weitere Repository-Dateien. Freigaben sind widerrufbar.\n\nTippe ACCEPT, um die Anwendung zu verwenden."
+            : "The application can access the local Git repository you open. Diff analysis and the dashboard require separate AI approvals. Diff analysis previews transferable sections before each run. After one-time repository approval, the dashboard also sends eligible source files added later; protected and oversized files remain excluded. AI runs in your signed-in ChatGPT workspace and has no unrestricted access to other repository files. Approvals can be revoked.\n\nType ACCEPT to use the application.");
         if (!string.Equals(confirmation, "ACCEPT", StringComparison.Ordinal)) return false;
         preferences.SetAiRiskNoticeAccepted();
         return true;
@@ -42,6 +42,35 @@ public sealed class AiConsentService(PreferencesStateService preferences, IUserD
             !approval.RepositoryId.StartsWith(root + "|", StringComparison.OrdinalIgnoreCase)).ToList();
         approvals.Add(new AiRepositoryApprovalModel(repositoryId, "ChatGPT Codex CLI",
             AiDiffSafetyPolicy.Version, DateTimeOffset.UtcNow));
+        preferences.SetApprovals(approvals);
+        return true;
+    }
+
+    public bool ApproveDashboard(RepoDashboardInventoryModel inventory)
+    {
+        const string provider = "ChatGPT Codex CLI Dashboard";
+        var repositoryId = RepositoryIdentity(inventory.RepositoryPath);
+        if (preferences.Approvals.Any(approval => approval.RepositoryId == repositoryId &&
+                                                  approval.ProviderId == provider &&
+                                                  approval.SafetyPolicyVersion == RepoDashboardSafetyPolicy.Version)) return true;
+
+        var german = preferences.Language == "Deutsch";
+        var message = german
+            ? $"Die Dashboard-Analyse sendet Quelltext an deinen angemeldeten ChatGPT-Workspace. Jetzt: {inventory.Files.Count} von {inventory.CandidateFiles} Dateien, bis zu {inventory.TransferCharacters:N0} Zeichen; {inventory.Exclusions.Count} Dateien bleiben ausgeschlossen. Diese einmalige Freigabe gilt auch für künftig hinzugefügte zulässige Dateien in diesem Repository. Du kannst sie in den Einstellungen widerrufen. Tippe ALLOW zur Freigabe."
+            : $"Dashboard analysis sends source text to your signed-in ChatGPT workspace. Now: {inventory.Files.Count} of {inventory.CandidateFiles} files, up to {inventory.TransferCharacters:N0} characters; {inventory.Exclusions.Count} files are excluded. This one-time approval also covers eligible files added later to this repository. You can revoke it in settings. Type ALLOW to approve.";
+        if (!string.Equals(dialogs.Ask(german ? "Dashboard-KI-Freigabe" : "Dashboard AI approval", message),
+                "ALLOW", StringComparison.Ordinal))
+        {
+            status.Message = german ? "Dashboard-KI nicht freigegeben." : "Dashboard AI was not approved.";
+            return false;
+        }
+        var root = Path.GetFullPath(inventory.RepositoryPath)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var approvals = preferences.Approvals.Where(approval =>
+            !(approval.RepositoryId.StartsWith(root + "|", StringComparison.OrdinalIgnoreCase) &&
+              approval.ProviderId == provider)).ToList();
+        approvals.Add(new AiRepositoryApprovalModel(repositoryId, provider,
+            RepoDashboardSafetyPolicy.Version, DateTimeOffset.UtcNow));
         preferences.SetApprovals(approvals);
         return true;
     }

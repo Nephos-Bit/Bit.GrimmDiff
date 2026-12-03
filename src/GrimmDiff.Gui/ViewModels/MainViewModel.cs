@@ -12,18 +12,30 @@ public sealed class MainViewModel : ObservableViewModel
     private readonly ApplicationUpdateCoordinator _updates;
     private int _initialized;
     private bool _settingsOpen;
+    private bool _dashboardOpen;
 
-    public MainViewModel(WorkspaceViewModel workspace, CodexAccountViewModel account,
+    public MainViewModel(WorkspaceViewModel workspace, RepoDashboardViewModel dashboard, CodexAccountViewModel account,
         SettingsViewModel settings, PreferencesStateService preferences, AiConsentService consent,
         ApplicationUpdateCoordinator updates)
     {
         Workspace = workspace;
+        Dashboard = dashboard;
         Account = account;
         Settings = settings;
         _preferences = preferences;
         _consent = consent;
         _updates = updates;
         Settings.BackRequested += () => IsSettingsOpen = false;
+        OpenDashboardCommand = new DelegateCommand<object>(_ =>
+        {
+            IsSettingsOpen = false;
+            IsDashboardOpen = true;
+        });
+        OpenDiffCommand = new DelegateCommand<object>(_ =>
+        {
+            IsSettingsOpen = false;
+            IsDashboardOpen = false;
+        });
         OpenSettingsCommand = new DelegateCommand<object>(_ =>
         {
             if (IsSettingsOpen)
@@ -38,10 +50,25 @@ public sealed class MainViewModel : ObservableViewModel
     }
 
     public WorkspaceViewModel Workspace { get; }
+    public RepoDashboardViewModel Dashboard { get; }
     public CodexAccountViewModel Account { get; }
     public SettingsViewModel Settings { get; }
     public string ApplicationVersion => _updates.ApplicationVersion;
     public DelegateCommand<object> OpenSettingsCommand { get; }
+    public DelegateCommand<object> OpenDashboardCommand { get; }
+    public DelegateCommand<object> OpenDiffCommand { get; }
+    public string DiffLabel => _preferences.Language == "Deutsch" ? "Diff-Ansicht" : "Diff view";
+    public string DashboardLabel => _preferences.Language == "Deutsch" ? "Repository-Dashboard" : "Repository dashboard";
+    public bool IsDashboardOpen
+    {
+        get => _dashboardOpen;
+        private set
+        {
+            if (!Set(ref _dashboardOpen, value)) return;
+            Workspace.IsDashboardActive = value;
+            OnPropertyChanged(nameof(IsDiffOpen));
+        }
+    }
     public bool IsSettingsOpen
     {
         get => _settingsOpen;
@@ -50,6 +77,7 @@ public sealed class MainViewModel : ObservableViewModel
             if (Set(ref _settingsOpen, value)) OnPropertyChanged(nameof(IsWorkspaceOpen));
         }
     }
+    public bool IsDiffOpen => !IsDashboardOpen;
     public bool IsWorkspaceOpen => !IsSettingsOpen;
 
     public async Task InitializeAsync()
@@ -76,5 +104,10 @@ public sealed class MainViewModel : ObservableViewModel
         if (e.PropertyName == nameof(PreferencesStateService.Theme)) ThemeService.Apply(_preferences.Theme);
         if (e.PropertyName == nameof(PreferencesStateService.Font))
             Application.Current.Resources["AppFontFamily"] = new FontFamily(_preferences.Font);
+        if (e.PropertyName == nameof(PreferencesStateService.Language))
+        {
+            OnPropertyChanged(nameof(DashboardLabel));
+            OnPropertyChanged(nameof(DiffLabel));
+        }
     }
 }

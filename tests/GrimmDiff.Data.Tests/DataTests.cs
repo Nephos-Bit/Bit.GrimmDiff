@@ -33,6 +33,31 @@ try
     await File.WriteAllTextAsync(Path.Combine(repositoryPath, untrackedName), umlauts + "\n", new UTF8Encoding(false));
     AssertDiff(await service.GetDiffAsync(repositoryPath, DiffScopeModel.WorkingTree), untrackedName, umlauts);
 
+    await File.WriteAllTextAsync(Path.Combine(repositoryPath, ".env"), "TOKEN=not-for-transfer");
+    await File.WriteAllBytesAsync(Path.Combine(repositoryPath, "binary.dat"), [0, 1, 2]);
+    Directory.CreateDirectory(Path.Combine(repositoryPath, "tests"));
+    Directory.CreateDirectory(Path.Combine(repositoryPath, "src", "App.Tests"));
+    Directory.CreateDirectory(Path.Combine(repositoryPath, "src", "App"));
+    await File.WriteAllTextAsync(Path.Combine(repositoryPath, "tests", "ServiceTests.cs"), "class ServiceTests {}");
+    await File.WriteAllTextAsync(Path.Combine(repositoryPath, "src", "App.Tests", "App.Tests.csproj"), "<Project />");
+    await File.WriteAllTextAsync(Path.Combine(repositoryPath, "src", "App", "ServiceTests.cs"), "class ServiceTests {}");
+    await File.WriteAllTextAsync(Path.Combine(repositoryPath, "src", "App", "Service.cs"), "class Service {}");
+    var inventory = await new GitCliRepoDashboardInventoryAdapter().ReadAsync(repositoryPath);
+    if (!inventory.Files.Any(file => file.Path == fileName && file.Content.Contains(umlauts)) ||
+        !inventory.Files.Any(file => file.Path == untrackedName) ||
+        !inventory.Files.Any(file => file.Path == "src/App/Service.cs") ||
+        inventory.Files.Any(file => file.Path is ".env" or "binary.dat" ||
+                                    file.Path.Contains("Tests", StringComparison.Ordinal)) ||
+        inventory.Exclusions.Count(item => item.EndsWith(": test-only path", StringComparison.Ordinal)) != 3 ||
+        inventory.Exclusions.Count < 5)
+        throw new Exception("Dashboard inventory must exclude test files before architecture analysis.");
+    await File.WriteAllTextAsync(Path.Combine(repositoryPath, "tests", "ServiceTests.cs"),
+        "class ServiceTests { void NewCase() {} }");
+    var changedTests = await new GitCliRepoDashboardInventoryAdapter().ReadAsync(repositoryPath);
+    if (changedTests.SnapshotId != inventory.SnapshotId)
+        throw new Exception("Changes confined to excluded tests must not invalidate the production dashboard.");
+    Console.WriteLine("PASS dashboard inventory excludes tests and sensitive files before analysis");
+
     Console.WriteLine("PASS UTF-8 diff content and file names in working tree, index, history, and untracked files");
 }
 finally
