@@ -48,6 +48,9 @@ try
         !inventory.Files.Any(file => file.Path == "src/App/Service.cs") ||
         inventory.Files.Any(file => file.Path is ".env" or "binary.dat" ||
                                     file.Path.Contains("Tests", StringComparison.Ordinal)) ||
+        !inventory.FilePaths.Contains("src/App/Service.cs") ||
+        !inventory.FilePaths.Contains("tests/ServiceTests.cs") ||
+        !inventory.FilePaths.Contains(".env") ||
         inventory.Exclusions.Count(item => item.EndsWith(": test-only path", StringComparison.Ordinal)) != 3 ||
         inventory.Exclusions.Count < 5)
         throw new Exception("Dashboard inventory must exclude test files before architecture analysis.");
@@ -57,6 +60,34 @@ try
     if (changedTests.SnapshotId != inventory.SnapshotId)
         throw new Exception("Changes confined to excluded tests must not invalidate the production dashboard.");
     Console.WriteLine("PASS dashboard inventory excludes tests and sensitive files before analysis");
+
+    var projectMap = new GitCliRepoProjectMapAdapter();
+    var currentMap = await projectMap.ReadAsync(repositoryPath, null);
+    if (!currentMap.Paths.Contains("tests/ServiceTests.cs") || !currentMap.Paths.Contains(".env") ||
+        !currentMap.ChangedPaths.Contains("tests/ServiceTests.cs") ||
+        !currentMap.ChangedPaths.Contains(untrackedName))
+        throw new Exception("The local project map must include tests, protected paths and current changes.");
+    var commitMap = await projectMap.ReadAsync(repositoryPath, "HEAD");
+    if (!commitMap.ChangedPaths.Contains(fileName) || commitMap.ChangedPaths.Contains(untrackedName))
+        throw new Exception("Commit highlighting must use the selected commit, not current changes.");
+    var sourceReader = new RepoSourceReaderAdapter();
+    var source = await sourceReader.ReadAsync(repositoryPath, fileName, 1);
+    if (source.Text != umlauts + "\n" || source.TargetLine != 1 || source.IsExcerpt)
+        throw new Exception("The source preview must read the current file at the requested line.");
+    foreach (var rejected in new[] { ".env", "../outside.txt", "binary.dat" })
+    {
+        try
+        {
+            await sourceReader.ReadAsync(repositoryPath, rejected, 1);
+            throw new Exception("Unsafe or binary source was previewed: " + rejected);
+        }
+        catch (InvalidOperationException) { }
+    }
+    File.Delete(filePath);
+    var deletedMap = await projectMap.ReadAsync(repositoryPath, null);
+    if (deletedMap.Paths.Contains(fileName) || !deletedMap.ChangedPaths.Contains(fileName))
+        throw new Exception("A deleted file must be marked as a change outside the current file tree.");
+    Console.WriteLine("PASS project map change contexts and guarded source preview");
 
     Console.WriteLine("PASS UTF-8 diff content and file names in working tree, index, history, and untracked files");
 }

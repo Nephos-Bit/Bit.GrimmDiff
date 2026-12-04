@@ -5,4 +5,5 @@ public sealed record RepoDashboardInventoryModel(string RepositoryPath, string S
 {
     public int TransferCharacters => Files.Sum(file => file.Content.Length);
     public IReadOnlyList<RepoDashboardModuleModel> Modules { get; init; } = [];
+    public IReadOnlyList<string> FilePaths { get; init; } = [];
 }

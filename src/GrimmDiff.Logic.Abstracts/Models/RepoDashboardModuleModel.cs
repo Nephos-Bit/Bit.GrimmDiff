@@ -4,4 +4,5 @@ public sealed record RepoDashboardModuleModel(string Id, string Label, string Ro
     bool IsExternal = false)
 {
     public bool IsManifestBased { get; init; }
+    public string Purpose { get; init; } = string.Empty;
 }

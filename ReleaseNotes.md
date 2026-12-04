@@ -6,17 +6,17 @@
 
 Nach einem Update zeigt GrimmDiff jede Änderung mit einer kurzen Überschrift und einer ausführlicheren Erläuterung an.
 
-### Repository-Dashboard für Architektur und Datenflüsse
+### Projektkarte für den Einstieg ins Repository
 
-Das neue Dashboard zeigt von der KI nach ihrer Aufgabe benannte Module mit dem jeweiligen Bereich darunter und ihren übergeordneten Datenflüssen. Komplexe Module lassen sich über benannte Untergruppen Ebene für Ebene bis zu den Komponenten öffnen. Testdateien und Testprojekte werden vor der Analyse ausgeschlossen, damit sie die Architektur nicht verfälschen; ältere gespeicherte Dashboard-Stände benötigen deshalb einen neuen Scan. Datenflüsse werden mit Quelle und Ziel, Beziehung und Beleg dargestellt; mögliche Datenlecks und statische Performance-Verdachtsstellen stehen in eigenen Listen mit kurzen Beschreibungen. Belegte Quellen und Ziele der Verdachtsstellen führen per Modul-Link direkt zum passenden Knoten im Strukturgraphen. Architekturvorschläge und nicht abgedeckte Dateien bleiben sichtbar.
+Die Projektkarte zeigt Module, Ordner und Dateien sofort und ohne KI-Analyse, einschließlich Tests und ausgeschlossener Dateien. Eine schmale Suche, ein kompakter Dateibaum und in Hell- und Dunkelmodus sichtbare Iconaktionen erleichtern die Navigation. Nach einem manuellen Scan ergänzt sie Aufgabenbeschreibungen, erkannte Komponenten und deren Beziehungen. Analyseumfang, ausgeschlossene Dateien und ein veralteter Stand bleiben sichtbar.
 
-### Ruhigere Listen im Dashboard
+### Beziehungen gezielt verfolgen
 
-Die Datenflussliste startet eingeklappt und lässt sich bei Bedarf mit ihren Details öffnen. Datenflüsse erscheinen als klare Zeilen mit Überschrift und Beschreibung. Datenlecks und Performance-Verdachtsfälle lassen sich wie Empfehlungen direkt am jeweiligen Eintrag aufklappen. Das Seitenfenster scrollt gemeinsam, ohne zusätzliche Scrollleisten innerhalb der Listen.
+Zu einer ausgewählten Komponente erscheinen eingehende und ausgehende Beziehungen sowie ein aufklappbarer, statisch erkannter Verarbeitungspfad mit Belegen. Fehlende Beziehungen werden nicht als Beweis für fehlende Verbindungen dargestellt. Der bisherige Strukturgraph bleibt zusätzlich verfügbar und fokussiert bei einer Auswahl die Komponente und ihre direkten Nachbarn.
 
-### Datenflussgerechte Modulanordnung und Empfehlungen am Eintrag
+### Änderungen und Belege direkt prüfen
 
-Das Dashboard ordnet verbundene Module und die Komponenten innerhalb eines Moduls in Flussrichtung an. Ihre Pfeile sind schon vor der Auswahl sichtbar; Module ohne belegte Verbindung stehen getrennt. Große Detailgraphen werden in begrenzten Gruppen und Spalten dargestellt. Anklickbare Breadcrumbs führen direkt zu übergeordneten Ebenen zurück. Die Modulübersicht passt den Startzoom so an, dass alle Module zu sehen sind. Über zwei gleichwertige Schaltflächen in der linken vertikalen Werkzeugleiste wechselt man zwischen Dashboard und Diff; die Diff-Ansicht bleibt voreingestellt. Die Werkzeugleisten-Icons werden bei Hover und für die gewählte Ansicht ohne dunkle Hoverfläche grün markiert. Beide Ansichten sind unter der Kopfzeile durch dieselbe Trennlinie abgegrenzt.
+Die Projektkarte markiert die Dateien des gewählten Commits oder die aktuellen Änderungen; die Struktur bleibt als aktueller Dateistand gekennzeichnet. Belege öffnen schreibgeschützt an der betreffenden Zeile innerhalb der App, und geänderte Textdateien lassen sich im Diff anzeigen. Befunde erscheinen an betroffenen Komponenten und bleiben zusätzlich gesammelt zugänglich.
 
 ### Dashboard-Stand bleibt nach einem Neustart erhalten
 
@@ -32,17 +32,17 @@ Der Dashboard-Scan startet nur manuell und benötigt eine eigene, widerrufbare R
 
 After an update, GrimmDiff shows each change with a short heading and a more detailed explanation.
 
-### Repository dashboard for architecture and data flows
+### Project map for exploring a repository
 
-The new dashboard shows modules named by AI for their function, with each area shown underneath, and their high-level data flows. Complex modules can be opened through named subgroups, one level at a time, down to individual components. Test files and test projects are excluded before analysis so they cannot distort the architecture; older saved dashboard results therefore require a new scan. Flows show source and target, relation, and evidence; possible data leaks and static performance suspicions have their own lists with short descriptions. Evidenced sources and targets of suspicions link directly to the corresponding module in the structure graph. Architecture suggestions and files outside the analysis remain visible.
+The project map shows modules, folders and files immediately without an AI scan, including tests and excluded files. A narrow search field, a compact file tree and icon actions visible in light and dark themes make navigation easier. A manual scan adds purpose summaries, identified components and their relations. Analysis coverage, excluded files and stale results remain visible.
 
-### Cleaner dashboard lists
+### Follow relevant relations
 
-The data flow list starts collapsed and can be opened with its details when needed. Data flows appear as clear rows with a heading and description. Possible data leaks and performance suspicions expand at their own entries, just like recommendations. The information pane scrolls as one area, without extra scrollbars inside the lists.
+Selecting a component shows incoming and outgoing relations and an expandable, statically identified processing path with evidence. Missing relations are not presented as proof that no connection exists. The existing structure graph remains available and focuses a selected component and its direct neighbors.
 
-### Flow-based module layout and inline recommendations
+### Check changes and evidence directly
 
-The dashboard places connected modules and components within a module in data-flow order. Their arrows appear before selection, while modules without an evidenced connection appear separately. Large detail graphs use bounded groups and columns. Clickable breadcrumbs jump directly to parent levels. The initial module zoom fits every module in the overview. Two equal buttons in the left vertical toolbar switch between dashboard and diff, with diff selected by default. Toolbar icons turn green on hover and for the selected view without a dark hover background. Both views use the same divider below the header.
+The project map highlights files from the selected commit or current changes while labeling the structure as the current file state. Evidence opens read-only at the relevant line inside the app, and changed text files can be opened in the diff. Findings appear beside affected components and remain available as a complete list.
 
 ### Dashboard results survive a restart
 

@@ -22,6 +22,7 @@ public sealed class RepoDashboardService(IRepoDashboardInventoryPort inventory, 
         var result = await provider.AnalyzeAsync(prepared, language, cancellationToken);
         var attached = RepoDashboardHierarchyBuilder.Attach(prepared, result);
         var groups = RepoDashboardGroupingPolicy.Build(attached.Modules, attached.Nodes, attached.Edges, language);
+        IReadOnlyList<RepoDashboardGroupSuggestionModel> suggestions = [];
         var remaining = TimeSpan.FromMinutes(10) - elapsed.Elapsed;
         if (groupNaming is not null && groups.Count > 0 && remaining > TimeSpan.Zero)
         {
@@ -29,15 +30,19 @@ public sealed class RepoDashboardService(IRepoDashboardInventoryPort inventory, 
             namingBudget.CancelAfter(remaining);
             try
             {
-                var suggestions = await groupNaming.SuggestAsync(attached, groups, language, namingBudget.Token);
-                groups = RepoDashboardGroupingPolicy.Build(attached.Modules, attached.Nodes,
-                    attached.Edges, language, suggestions);
+                suggestions = await groupNaming.SuggestAsync(attached, groups, language, namingBudget.Token);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
                 // Naming is optional; the local hierarchy remains usable when the analysis budget expires.
             }
         }
-        return attached with { Groups = groups };
+        return attached with
+        {
+            Groups = RepoDashboardGroupNamingPolicy.Apply(groups, attached.Modules, attached.Nodes, suggestions),
+            FilePaths = prepared.FilePaths.Count > 0 ? prepared.FilePaths :
+                prepared.Files.Select(file => file.Path).ToArray(),
+            EligibleFilePaths = prepared.Files.Select(file => file.Path).ToArray()
+        };
     }
 }

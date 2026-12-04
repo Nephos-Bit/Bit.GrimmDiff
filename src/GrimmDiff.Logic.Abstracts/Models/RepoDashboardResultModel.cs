@@ -9,4 +9,7 @@ public sealed record RepoDashboardResultModel(string SnapshotId, DateTimeOffset 
     public IReadOnlyList<RepoDashboardModuleModel> Modules { get; init; } = [];
     public IReadOnlyList<RepoDashboardModuleNameModel> ModuleNames { get; init; } = [];
     public IReadOnlyList<RepoDashboardGroupModel> Groups { get; init; } = [];
+    public IReadOnlyList<string> FilePaths { get; init; } = [];
+    public IReadOnlyList<string> EligibleFilePaths { get; init; } = [];
+    public IReadOnlyList<string> AnalyzedFilePaths { get; init; } = [];
 }

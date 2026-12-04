@@ -101,7 +101,7 @@ public sealed class GitCliRepoDashboardInventoryAdapter : IRepoDashboardInventor
             hash.AppendData(Encoding.UTF8.GetBytes(file.Content));
         }
         return new RepoDashboardInventoryModel(root, Convert.ToHexString(hash.GetHashAndReset()),
-            paths.Length, files, exclusions);
+            paths.Length, files, exclusions) { FilePaths = paths.Select(path => path.Replace('\\', '/')).ToArray() };
     }
 
     private static int Priority(string path)

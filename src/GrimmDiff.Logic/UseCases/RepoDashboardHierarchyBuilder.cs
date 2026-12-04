@@ -47,8 +47,14 @@ public static class RepoDashboardHierarchyBuilder
         var names = result.ModuleNames.Where(name => !string.IsNullOrWhiteSpace(name.Name))
             .GroupBy(name => name.ModuleId, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.First().Name, StringComparer.OrdinalIgnoreCase);
-        var modules = prepared.Modules.Select(module => names.TryGetValue(module.Id, out var name)
-            ? module with { Label = name } : module).ToList();
+        var purposes = result.ModuleNames.Where(name => !string.IsNullOrWhiteSpace(name.Purpose))
+            .GroupBy(name => name.ModuleId, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.First().Purpose, StringComparer.OrdinalIgnoreCase);
+        var modules = prepared.Modules.Select(module => module with
+        {
+            Label = names.GetValueOrDefault(module.Id, module.Label),
+            Purpose = purposes.GetValueOrDefault(module.Id, string.Empty)
+        }).ToList();
 
         var nodes = result.Nodes.Select(node => node with
         {
@@ -60,7 +66,7 @@ public static class RepoDashboardHierarchyBuilder
         return result with { Nodes = nodes, Modules = modules };
     }
 
-    private static bool IsManifest(string path)
+    public static bool IsManifest(string path)
     {
         var name = path.Split('/')[^1];
         return ManifestNames.Contains(name) || name.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) ||

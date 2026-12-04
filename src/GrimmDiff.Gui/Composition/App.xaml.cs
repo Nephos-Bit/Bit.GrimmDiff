@@ -54,6 +54,8 @@ public partial class App : System.Windows.Application
         services.AddSingleton<IRepositoryClonerPort>(provider => provider.GetRequiredService<GitCliRepositoryCommandsAdapter>());
         services.AddSingleton<IRepositoryDiffReaderPort, GitCliDiffReaderAdapter>();
         services.AddSingleton<IRepoDashboardInventoryPort, GitCliRepoDashboardInventoryAdapter>();
+        services.AddSingleton<IRepoProjectMapPort, GitCliRepoProjectMapAdapter>();
+        services.AddSingleton<IRepoSourceReaderPort, RepoSourceReaderAdapter>();
         services.AddSingleton<IRepoDashboardProviderPort, CodexRepoDashboardAdapter>();
         services.AddSingleton<IRepoDashboardGroupNamingPort, CodexRepoDashboardGroupNamingAdapter>();
         services.AddSingleton<RepoDashboardService>();
@@ -84,6 +86,7 @@ public partial class App : System.Windows.Application
         services.AddSingleton<CodexAccountViewModel>();
         services.AddSingleton<AnalysisWorkspaceViewModel>();
         services.AddSingleton<RepoDashboardViewModel>();
+        services.AddSingleton<RepoProjectMapViewModel>();
         services.AddSingleton<WorkspaceViewModel>();
         services.AddSingleton<AppearanceSettingsViewModel>();
         services.AddSingleton<MascotSettingsViewModel>();

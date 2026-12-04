@@ -14,10 +14,10 @@ public sealed class CodexRepoDashboardAdapter(ICodexStructuredRunnerPort runner,
         {"type":"object","additionalProperties":false,"required":["currentArchitecture","recommendedArchitecture"],"properties":{"currentArchitecture":{"type":"string"},"recommendedArchitecture":{"type":"string"}}}
         """;
     private const string ModuleNameSchema = """
-        {"type":"object","additionalProperties":false,"required":["modules"],"properties":{"modules":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["moduleId","name"],"properties":{"moduleId":{"type":"string"},"name":{"type":"string"}}}}}}
+        {"type":"object","additionalProperties":false,"required":["modules"],"properties":{"modules":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["moduleId","name","purpose"],"properties":{"moduleId":{"type":"string"},"name":{"type":"string"},"purpose":{"type":"string"}}}}}}
         """;
     private const string Schema = """
-        {"type":"object","additionalProperties":false,"required":["currentArchitecture","recommendedArchitecture","nodes","edges","insights"],"properties":{"currentArchitecture":{"type":"string"},"recommendedArchitecture":{"type":"string"},"nodes":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","label","kind","path","line"],"properties":{"id":{"type":"string"},"label":{"type":"string"},"kind":{"type":"string"},"path":{"type":"string"},"line":{"type":"integer"}}}},"edges":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["sourceId","targetId","label","path","line"],"properties":{"sourceId":{"type":"string"},"targetId":{"type":"string"},"label":{"type":"string"},"path":{"type":"string"},"line":{"type":"integer"}}}},"insights":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["kind","title","detail","impact","path","line","sourceId","targetId"],"properties":{"kind":{"type":"string","enum":["leak","performance","recommendation"]},"title":{"type":"string"},"detail":{"type":"string"},"impact":{"type":"string"},"path":{"type":"string"},"line":{"type":"integer"},"sourceId":{"type":"string"},"targetId":{"type":"string"}}}}}}
+        {"type":"object","additionalProperties":false,"required":["currentArchitecture","recommendedArchitecture","nodes","edges","insights"],"properties":{"currentArchitecture":{"type":"string"},"recommendedArchitecture":{"type":"string"},"nodes":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","label","kind","purpose","path","line"],"properties":{"id":{"type":"string"},"label":{"type":"string"},"kind":{"type":"string"},"purpose":{"type":"string"},"path":{"type":"string"},"line":{"type":"integer"}}}},"edges":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["sourceId","targetId","label","relationKind","path","line"],"properties":{"sourceId":{"type":"string"},"targetId":{"type":"string"},"label":{"type":"string"},"relationKind":{"type":"string","enum":["call","read","write","publish","unknown"]},"path":{"type":"string"},"line":{"type":"integer"}}}},"insights":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["kind","title","detail","impact","path","line","sourceId","targetId"],"properties":{"kind":{"type":"string","enum":["leak","performance","recommendation"]},"title":{"type":"string"},"detail":{"type":"string"},"impact":{"type":"string"},"path":{"type":"string"},"line":{"type":"integer"},"sourceId":{"type":"string"},"targetId":{"type":"string"}}}}}}
         """;
 
     public async Task<RepoDashboardResultModel> AnalyzeAsync(RepoDashboardInventoryModel inventory, string language,
@@ -79,13 +79,16 @@ public sealed class CodexRepoDashboardAdapter(ICodexStructuredRunnerPort runner,
                         var ids = localNodes.Select(node => node.Id).ToHashSet(StringComparer.Ordinal);
                         foreach (var node in localNodes)
                             nodes.Add(new RepoDashboardNodeModel($"{index}:{node.Id}", Limit(node.Label),
-                                Limit(node.Kind), new RepoDashboardEvidenceModel(node.Path!.Replace('\\', '/'), node.Line)));
+                                Limit(node.Kind), new RepoDashboardEvidenceModel(node.Path!.Replace('\\', '/'), node.Line))
+                                { Purpose = Limit(node.Purpose) });
                         foreach (var edge in (parsed.Edges ?? []).Take(400))
                             if (ids.Contains(edge.SourceId) && ids.Contains(edge.TargetId) &&
                                 Valid(edge.Path, edge.Line))
                                 edges.Add(new RepoDashboardEdgeModel($"{index}:{edge.SourceId}",
                                     $"{index}:{edge.TargetId}", Limit(edge.Label),
-                                    new RepoDashboardEvidenceModel(edge.Path!.Replace('\\', '/'), edge.Line)));
+                                    new RepoDashboardEvidenceModel(edge.Path!.Replace('\\', '/'), edge.Line))
+                                { RelationKind = edge.RelationKind is "call" or "read" or "write" or "publish"
+                                    ? edge.RelationKind : "unknown" });
                         foreach (var insight in (parsed.Insights ?? []).Take(100))
                             if (insight.Kind is "leak" or "performance" or "recommendation" &&
                                 !string.IsNullOrWhiteSpace(insight.Title) && Valid(insight.Path, insight.Line))
@@ -195,11 +198,10 @@ public sealed class CodexRepoDashboardAdapter(ICodexStructuredRunnerPort runner,
                     var name = item.Name?.Trim();
                     if (string.IsNullOrWhiteSpace(name) || name.Length > 60 ||
                         name.Contains('\n') || name.Contains('\r') ||
-                        name.Equals(module.Label, StringComparison.OrdinalIgnoreCase) ||
-                        name.Equals(module.RootPath, StringComparison.OrdinalIgnoreCase) ||
                         moduleNames.Any(existing => existing.ModuleId.Equals(module.Id, StringComparison.OrdinalIgnoreCase)))
                         continue;
-                    moduleNames.Add(new RepoDashboardModuleNameModel(module.Id, name));
+                    moduleNames.Add(new RepoDashboardModuleNameModel(module.Id, name)
+                    { Purpose = Limit(item.Purpose) });
                 }
                 if (moduleNames.Count < namingModules.Count)
                     diagnostic = AppendDiagnostic(diagnostic, Localize(language,
@@ -225,7 +227,7 @@ public sealed class CodexRepoDashboardAdapter(ICodexStructuredRunnerPort runner,
             string.Join(" ", current.Distinct()), string.Join(" ", recommended.Distinct()),
             nodes, edges, insights.DistinctBy(item => (item.Kind, item.Title, item.Evidence)).ToList(),
             inventory.CandidateFiles, analyzed, inventory.Exclusions, diagnostic)
-        { ModuleNames = moduleNames };
+        { ModuleNames = moduleNames, AnalyzedFilePaths = analyzedPaths.OrderBy(path => path, StringComparer.Ordinal).ToArray() };
     }
 
     private static List<List<RepoDashboardFileModel>> Chunk(IReadOnlyList<RepoDashboardFileModel> files)
@@ -283,6 +285,8 @@ public sealed class CodexRepoDashboardAdapter(ICodexStructuredRunnerPort runner,
                 a performance suspicion names its affected component as sourceId and leaves targetId empty.
                 Give every node a specific, distinguishable name from a declaration or file; put generic terms such as
                 service, viewmodel or adapter in kind, never use them as the node label alone.
+                For every node provide a short, evidence-based purpose sentence. For each edge set relationKind to
+                call, read, write, publish or unknown; do not describe an inferred edge as observed runtime behavior.
                 MODULES_JSON
                 {JsonSerializer.Serialize(moduleCatalog)}
                 END_MODULES_JSON
@@ -310,6 +314,7 @@ public sealed class CodexRepoDashboardAdapter(ICodexStructuredRunnerPort runner,
         });
         return $"""
                 Name each module by its functional responsibility in {(language == "de" ? "German" : "English")}.
+                Also give each module one short purpose sentence based only on the supplied catalog.
                 Use two to five clear words per name. The area path is shown separately in the UI, so do not repeat
                 the directory name, project name, file count, or generic words such as module, service, and component.
                 Use only the supplied file paths and component names as evidence; never infer unshown capabilities.
@@ -331,11 +336,13 @@ public sealed class CodexRepoDashboardAdapter(ICodexStructuredRunnerPort runner,
 
     private sealed record ChunkResponse(string? CurrentArchitecture, string? RecommendedArchitecture,
         List<NodeResponse>? Nodes, List<EdgeResponse>? Edges, List<InsightResponse>? Insights);
-    private sealed record NodeResponse(string Id, string Label, string Kind, string? Path, int Line);
-    private sealed record EdgeResponse(string SourceId, string TargetId, string Label, string? Path, int Line);
+    private sealed record NodeResponse(string Id, string Label, string Kind, string? Path, int Line,
+        string? Purpose = null);
+    private sealed record EdgeResponse(string SourceId, string TargetId, string Label, string? Path, int Line,
+        string? RelationKind = null);
     private sealed record InsightResponse(string Kind, string Title, string Detail, string Impact, string? Path, int Line,
         string? SourceId, string? TargetId);
     private sealed record SummaryResponse(string? CurrentArchitecture, string? RecommendedArchitecture);
     private sealed record ModuleNamesResponse(List<ModuleNameResponse>? Modules);
-    private sealed record ModuleNameResponse(string ModuleId, string? Name);
+    private sealed record ModuleNameResponse(string ModuleId, string? Name, string? Purpose = null);
 }

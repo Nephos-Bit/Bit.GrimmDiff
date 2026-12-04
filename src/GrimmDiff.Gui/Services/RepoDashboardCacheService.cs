@@ -8,7 +8,7 @@ namespace GrimmDiff.Gui.Services;
 
 public sealed class RepoDashboardCacheService
 {
-    private const int FormatVersion = 2;
+    private const int FormatVersion = 3;
     private const long MaximumCacheBytes = 8_000_000;
     private readonly string _directory;
 

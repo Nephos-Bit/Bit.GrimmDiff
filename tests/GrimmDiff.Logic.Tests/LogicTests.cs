@@ -624,4 +624,58 @@ Test("dashboard group names use AI suggestions with local membership checks", ()
         !client.Prompts.Single().Contains("COMPONENTS_JSON", StringComparison.Ordinal))
         throw new Exception("The semantic names must accompany source-based group membership.");
 });
+Test("dashboard group names distinguish paths and accept nested names without repartitioning", () =>
+{
+    var module = new RepoDashboardModuleModel("src/App", "Application", "src/App", 4);
+    var nodes = new[]
+    {
+        new RepoDashboardNodeModel("user:a", "User editor", "viewmodel",
+            new RepoDashboardEvidenceModel("src/App/Users/ViewModel/UserEditor.cs", 1)) { ModuleId = module.Id },
+        new RepoDashboardNodeModel("user:b", "User list", "viewmodel",
+            new RepoDashboardEvidenceModel("src/App/Users/ViewModel/UserList.cs", 1)) { ModuleId = module.Id },
+        new RepoDashboardNodeModel("order:a", "Order editor", "viewmodel",
+            new RepoDashboardEvidenceModel("src/App/Orders/ViewModel/OrderEditor.cs", 1)) { ModuleId = module.Id },
+        new RepoDashboardNodeModel("order:b", "Order list", "viewmodel",
+            new RepoDashboardEvidenceModel("src/App/Orders/ViewModel/OrderList.cs", 1)) { ModuleId = module.Id }
+    };
+    var groups = new[]
+    {
+        new RepoDashboardGroupModel("users", module.Id, null, "ViewModel", "src/App/Users/ViewModel",
+            ["user:a", "user:b"]),
+        new RepoDashboardGroupModel("orders", module.Id, null, "ViewModel", "src/App/Orders/ViewModel",
+            ["order:a", "order:b"]),
+        new RepoDashboardGroupModel("user-editor", module.Id, "users", "Funktionsbereich 1",
+            "src/App/Users/ViewModel", ["user:a"]),
+        new RepoDashboardGroupModel("user-list", module.Id, "users", "Funktionsbereich 2",
+            "src/App/Users/ViewModel", ["user:b"])
+    };
+    var fallback = RepoDashboardGroupNamingPolicy.Apply(groups, [module], nodes, []);
+    if (fallback[0].Label == fallback[1].Label || fallback[0].Label == "ViewModel" ||
+        fallback[2].Label.StartsWith("Funktionsbereich", StringComparison.Ordinal))
+        throw new Exception("Repeated generic group names need distinguishable local descriptions.");
+    var suggestions = new[]
+    {
+        new RepoDashboardGroupSuggestionModel(module.Id, "User administration", ["user:a", "user:b"]),
+        new RepoDashboardGroupSuggestionModel(module.Id, "Order processing", ["order:a", "order:b"]),
+        new RepoDashboardGroupSuggestionModel(module.Id, "Edit user", ["user:a"]),
+        new RepoDashboardGroupSuggestionModel(module.Id, "List users", ["user:b"])
+    };
+    var response = suggestions.Select(item => new
+    {
+        moduleId = item.ModuleId, name = item.Name, nodeIds = item.NodeIds
+    }).ToArray();
+    var client = new FakeCodexCliClient([JsonSerializer.Serialize(new { groups = response })]);
+    var result = new RepoDashboardResultModel("snapshot", DateTimeOffset.UtcNow, "", "",
+        nodes, [], [], 4, 4, [], null) { Modules = [module] };
+    var parsed = new CodexRepoDashboardGroupNamingAdapter(client).SuggestAsync(result, groups, "en")
+        .GetAwaiter().GetResult();
+    var named = RepoDashboardGroupNamingPolicy.Apply(groups, [module], nodes, parsed);
+    if (named[0].Label != "User administration" || named[1].Label != "Order processing" ||
+        named[2].Label != "Edit user" || named[3].Label != "List users" ||
+        named.Where((group, index) => group.Id != groups[index].Id ||
+            !group.NodeIds.SequenceEqual(groups[index].NodeIds)).Any())
+        throw new Exception("Suggested names must label exact local groups at every level.");
+    if (!client.Prompts.Single().Contains("parentId", StringComparison.Ordinal))
+        throw new Exception("The naming request must include nested candidate groups.");
+});
 Environment.ExitCode = failures.Count == 0 ? 0 : 1;

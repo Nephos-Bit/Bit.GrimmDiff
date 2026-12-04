@@ -22,6 +22,8 @@ public sealed class RepoDashboardViewModel : ObservableViewModel, IDisposable
     private bool _isRunning, _isStale;
     private string _message = string.Empty;
     private string _selectedDetail = string.Empty;
+    private string _fileSearchQuery = string.Empty;
+    private bool _isFileSearchPopupOpen;
     private string? _selectedModuleId;
     private string? _openedModuleId;
     private string? _selectedGroupId;
@@ -34,24 +36,38 @@ public sealed class RepoDashboardViewModel : ObservableViewModel, IDisposable
     private double _viewportWidth, _viewportHeight;
     private bool _manualZoom;
     private GridLength _sidePanelWidth = new(420);
+    private bool _isMapOpen = true;
+    private string? _graphFocusNodeId;
 
     public RepoDashboardViewModel(RepositoryWorkspaceViewModel repository, RepoDashboardService service,
-        AiConsentService consent, PreferencesStateService preferences, RepoDashboardCacheService cache)
+        AiConsentService consent, PreferencesStateService preferences, RepoDashboardCacheService cache,
+        RepoProjectMapViewModel map)
     {
         _repository = repository;
         _service = service;
         _consent = consent;
         _preferences = preferences;
         _cache = cache;
+        Map = map;
+        ShowMapCommand = new DelegateCommand<object>(_ => IsMapOpen = true);
+        ShowGraphCommand = new DelegateCommand<object>(_ =>
+        {
+            var selected = Map.SelectedComponent;
+            _graphFocusNodeId = selected?.Id;
+            if (selected is not null && _result?.Nodes.Any(node => node.Id == selected.Id) == true)
+                NavigateToComponent(selected, $"{selected.Label}\n{selected.Evidence.Path}:{selected.Evidence.Line}");
+            else if (_result is not null) RebuildGraph();
+            IsMapOpen = false;
+        });
         ScanCommand = new AsyncCommand(ScanAsync, () => repository.HasRepository && !IsRunning);
         CancelCommand = new AsyncCommand(() => { _cancellation?.Cancel(); return Task.CompletedTask; }, () => IsRunning);
         ZoomInCommand = new DelegateCommand<object>(_ => AdjustZoom(1.25));
         ZoomOutCommand = new DelegateCommand<object>(_ => AdjustZoom(0.8));
         SelectNodeCommand = new DelegateCommand<RepoDashboardGraphNodeModel>(SelectGraphNode);
         SelectFlowCommand = new DelegateCommand<RepoDashboardGraphEdgeModel>(flow => SelectedEdge = flow);
-        OpenSelectedModuleCommand = new DelegateCommand<object>(_ => OpenSelectedModule());
         NavigateBreadcrumbCommand = new DelegateCommand<RepoDashboardBreadcrumbModel>(NavigateBreadcrumb);
         NavigateToInsightModuleCommand = new DelegateCommand<RepoDashboardInsightModuleLinkModel>(NavigateToInsightModule);
+        FindFileCommand = new DelegateCommand<RepoDashboardFileSearchItemModel>(FindFile);
         repository.PropertyChanged += OnRepositoryChanged;
         repository.RefreshScheduled += MarkStale;
         preferences.PropertyChanged += OnPreferencesChanged;
@@ -59,14 +75,26 @@ public sealed class RepoDashboardViewModel : ObservableViewModel, IDisposable
     }
 
     public AsyncCommand ScanCommand { get; }
+    public RepoProjectMapViewModel Map { get; }
+    public DelegateCommand<object> ShowMapCommand { get; }
+    public DelegateCommand<object> ShowGraphCommand { get; }
+    public bool IsMapOpen
+    {
+        get => _isMapOpen;
+        set
+        {
+            if (Set(ref _isMapOpen, value)) OnPropertyChanged(nameof(IsGraphOpen));
+        }
+    }
+    public bool IsGraphOpen => !IsMapOpen;
     public AsyncCommand CancelCommand { get; }
     public DelegateCommand<object> ZoomInCommand { get; }
     public DelegateCommand<object> ZoomOutCommand { get; }
     public DelegateCommand<RepoDashboardGraphNodeModel> SelectNodeCommand { get; }
     public DelegateCommand<RepoDashboardGraphEdgeModel> SelectFlowCommand { get; }
-    public DelegateCommand<object> OpenSelectedModuleCommand { get; }
     public DelegateCommand<RepoDashboardBreadcrumbModel> NavigateBreadcrumbCommand { get; }
     public DelegateCommand<RepoDashboardInsightModuleLinkModel> NavigateToInsightModuleCommand { get; }
+    public DelegateCommand<RepoDashboardFileSearchItemModel> FindFileCommand { get; }
     public event Action<RepoDashboardGraphNodeModel>? GraphNodeFocusRequested;
     public BulkObservableCollectionModel<RepoDashboardBreadcrumbModel> Breadcrumbs { get; } = [];
     public BulkObservableCollectionModel<RepoDashboardGraphNodeModel> GraphNodes { get; } = [];
@@ -76,6 +104,7 @@ public sealed class RepoDashboardViewModel : ObservableViewModel, IDisposable
     public BulkObservableCollectionModel<RepoDashboardInsightPresentationModel> Performance { get; } = [];
     public BulkObservableCollectionModel<RepoDashboardInsightPresentationModel> Recommendations { get; } = [];
     public BulkObservableCollectionModel<string> Exclusions { get; } = [];
+    public BulkObservableCollectionModel<RepoDashboardFileSearchItemModel> FileSearchResults { get; } = [];
     public bool IsRunning
     {
         get => _isRunning;
@@ -89,11 +118,40 @@ public sealed class RepoDashboardViewModel : ObservableViewModel, IDisposable
     public bool IsStale
     {
         get => _isStale;
-        private set { if (Set(ref _isStale, value)) OnPropertyChanged(nameof(Coverage)); }
+        private set
+        {
+            if (!Set(ref _isStale, value)) return;
+            OnPropertyChanged(nameof(Coverage));
+            Map.ApplyAnalysis(_result, value);
+        }
     }
     public string Message { get => _message; private set => Set(ref _message, value); }
     public string SelectedDetail { get => _selectedDetail; private set => Set(ref _selectedDetail, value); }
-    public string Title => L("REPOSITORY-DASHBOARD", "REPOSITORY DASHBOARD");
+    public string FileSearchQuery
+    {
+        get => _fileSearchQuery;
+        set
+        {
+            if (Set(ref _fileSearchQuery, value)) RefreshFileSearch();
+        }
+    }
+    public string FileSearchLabel => L("DATEI FINDEN", "FIND FILE");
+    public string FileSearchPlaceholder => L("Datei oder Pfad suchen", "Search file or path");
+    public bool IsFileSearchPopupOpen
+    {
+        get => _isFileSearchPopupOpen;
+        set => Set(ref _isFileSearchPopupOpen, value);
+    }
+    public void OpenFileSearchPopup()
+    {
+        if (FileSearchResults.Count > 0) IsFileSearchPopupOpen = true;
+    }
+    public string FileSearchStatus => string.IsNullOrWhiteSpace(FileSearchQuery) ?
+        L("Dateinamen oder Pfad eingeben.", "Enter a file name or path.") : _result is null ?
+        L("Zuerst das Repository analysieren.", "Analyze the repository first.") :
+        FileSearchResults.Count == 0 ? L("Keine passende Datei gefunden.", "No matching file found.") :
+        $"{FileSearchResults.Count} {L("Treffer", "matches")}";
+    public string Title => L("PROJEKTKARTE", "PROJECT MAP");
     public string CurrentArchitecture => string.IsNullOrWhiteSpace(_result?.CurrentArchitecture)
         ? L("Keine belegte KI-Auswertung verfügbar.", "No source-backed AI assessment available.")
         : _result.CurrentArchitecture;
@@ -104,7 +162,7 @@ public sealed class RepoDashboardViewModel : ObservableViewModel, IDisposable
         $"{_result.AnalyzedFiles}/{_result.CandidateFiles} {L("Dateien analysiert", "files analyzed")} · " +
         $"{_result.Exclusions.Count} {L("ausgeschlossen", "excluded")} · " +
         $"{_result.ScannedAt.ToLocalTime():g}" + (IsStale ? $" · {L("Veraltet", "Stale")}" : string.Empty);
-    public string ScanLabel => L("Dashboard analysieren", "Analyze dashboard");
+    public string ScanLabel => L("Struktur analysieren", "Analyze structure");
     public string CancelLabel => L("Abbrechen", "Cancel");
     public string CurrentLabel => L("ERKANNTE ARCHITEKTUR", "CURRENT ARCHITECTURE");
     public string RecommendedLabel => L("EMPFOHLENE ARCHITEKTUR", "RECOMMENDED ARCHITECTURE");
@@ -123,8 +181,6 @@ public sealed class RepoDashboardViewModel : ObservableViewModel, IDisposable
     public string ZoomInLabel => L("Graph vergrößern", "Zoom graph in");
     public string ZoomOutLabel => L("Graph verkleinern", "Zoom graph out");
     public string BreadcrumbsLabel => L("Modulpfad", "Module path");
-    public string OpenModuleLabel => IsModuleOpen ? L("Bereich öffnen", "Open area") :
-        L("Modul öffnen", "Open module");
     public string FlowStatus => _result is null ? string.Empty : VisibleFlows.Count > 0
         ? $"{VisibleFlows.Count} {L("Datenflüsse zur Auswahl", "data flows available")}" :
         IsModuleOpen && GraphNodes.Count == 0 ? L("Keine analysierten Komponenten in diesem Modul.",
@@ -136,9 +192,10 @@ public sealed class RepoDashboardViewModel : ObservableViewModel, IDisposable
         _selectedModuleId is not null ? L("Keine belegten Datenflüsse für dieses Modul.",
             "No source-backed data flows for this module.") :
         L("Modul wählen, um seine Datenflüsse zu sehen.", "Select a module to see its data flows.");
+    public string FlowOverview => string.Join("\n", VisibleFlows.Take(3)
+        .Select(flow => $"{flow.Endpoints}: {flow.Edge.Label}")) +
+        (VisibleFlows.Count > 3 ? $"\n+{VisibleFlows.Count - 3} {L("weitere", "more")}" : string.Empty);
     public bool IsModuleOpen => _openedModuleId is not null;
-    public bool CanOpenSelectedModule => IsModuleOpen ? _selectedGroupId is not null :
-        _selectedModuleId is not null;
     public Visibility MascotVisibility => _preferences.MascotsEnabled ? Visibility.Visible : Visibility.Collapsed;
     public string SelectedMascotId => _preferences.MascotId;
     public string ScanAvailability => _repository.HasRepository
@@ -226,8 +283,10 @@ public sealed class RepoDashboardViewModel : ObservableViewModel, IDisposable
         _openedGroupIds.Clear();
         _groups = result.Groups.Count > 0 ? result.Groups : RepoDashboardGroupingPolicy.Build(
             result.Modules, result.Nodes, result.Edges, _preferences.Language == "Deutsch" ? "de" : "en");
+        Map.ApplyAnalysis(result, IsStale);
         _manualZoom = false;
         RebuildGraph();
+        RefreshFileSearch();
         RefreshInsights();
         Exclusions.ReplaceAll(result.Exclusions.Select(LocalizeExclusion));
         OnPropertyChanged(nameof(CurrentArchitecture));
@@ -243,12 +302,15 @@ public sealed class RepoDashboardViewModel : ObservableViewModel, IDisposable
         {
             if (selected.IsGroup)
             {
+                _graphFocusNodeId = null;
                 _selectedGroupId = selected.Node.Id["group:".Length..];
                 _selectedNodeId = null;
-                SelectedDetail = $"{selected.Label} · {selected.Kind}\n{selected.Evidence}";
+                SelectedDetail = $"{selected.Label} · {selected.Kind}\n{selected.Evidence}\n" +
+                    L("Doppelklick zum Öffnen", "Double-click to open");
             }
             else
             {
+                _graphFocusNodeId = selected.Node.Id;
                 _selectedGroupId = null;
                 _selectedNodeId = selected.Node.Id;
                 SelectedDetail = $"{selected.Label} · {selected.Kind}\n{selected.Evidence}";
@@ -262,7 +324,8 @@ public sealed class RepoDashboardViewModel : ObservableViewModel, IDisposable
             SelectedDetail = $"{ModuleLabel(module)}\n{module.FileCount} {L("Dateien", "files")}\n" +
                              (module.IsExternal ? L("Externe Systeme", "External systems") :
                                  module.IsManifestBased ? L("Projekt- oder Paketgrenze", "Project or package boundary") :
-                                     L("Aus Ordnerstruktur abgeleitet", "Inferred from directory structure"));
+                                     L("Aus Ordnerstruktur abgeleitet", "Inferred from directory structure")) +
+                             "\n" + L("Doppelklick zum Öffnen", "Double-click to open");
         }
         RebuildGraph();
     }
@@ -283,9 +346,7 @@ public sealed class RepoDashboardViewModel : ObservableViewModel, IDisposable
             return new RepoDashboardInsightPresentationModel(insight, links);
         var nodes = _result.Nodes.ToDictionary(node => node.Id, StringComparer.Ordinal);
         RepoDashboardNodeModel? source = insight.SourceNodeId is not null &&
-            nodes.TryGetValue(insight.SourceNodeId, out var referenced) ? referenced :
-            _result.Nodes.FirstOrDefault(node => string.Equals(node.Evidence.Path, insight.Evidence.Path,
-                StringComparison.OrdinalIgnoreCase));
+            nodes.TryGetValue(insight.SourceNodeId, out var referenced) ? referenced : null;
         AddLink(source, L("Quelle", "Source"));
         if (source is null)
         {
@@ -296,12 +357,27 @@ public sealed class RepoDashboardViewModel : ObservableViewModel, IDisposable
                 .OrderByDescending(item => item.RootPath.Length).FirstOrDefault();
             if (module is not null)
                 links.Add(new RepoDashboardInsightModuleLinkModel(L("Quelle", "Source"), module.Id,
-                    ModuleLabel(module), L("Zum Modul", "Go to module"), insight.Evidence));
+                    ModuleLabel(module), L("Zum Modul", "Go to module"), insight.Evidence)
+                    { FindingTitle = insight.Title });
         }
         if (insight.Kind == "leak" && insight.TargetNodeId is not null &&
             nodes.TryGetValue(insight.TargetNodeId, out var target))
             AddLink(target, L("Ziel", "Target"));
-        return new RepoDashboardInsightPresentationModel(insight, links);
+        var sourceName = source?.Label ?? L("nicht belegt", "not evidenced");
+        RepoDashboardNodeModel? targetNode = insight.TargetNodeId is not null &&
+            nodes.TryGetValue(insight.TargetNodeId, out var destination) ? destination : null;
+        var targetName = targetNode?.Label ?? L("nicht belegt", "not evidenced");
+        var connection = source is not null && targetNode is not null
+            ? _result.Edges.FirstOrDefault(edge => edge.SourceId == source.Id && edge.TargetId == targetNode.Id)
+            : null;
+        return new RepoDashboardInsightPresentationModel(insight, links)
+        {
+            OriginSummary = insight.Kind == "leak"
+                ? $"{L("Vermuteter Weg", "Suspected path")}: {sourceName} → {targetName} · " +
+                  (connection is null ? L("Verbindung nicht belegt", "Connection not evidenced") :
+                      $"{L("Belegte Beziehung", "Evidenced relation")}: {connection.Label}")
+                : $"{L("Betroffene Komponente", "Affected component")}: {sourceName}"
+        };
 
         void AddLink(RepoDashboardNodeModel? node, string role)
         {
@@ -309,13 +385,22 @@ public sealed class RepoDashboardViewModel : ObservableViewModel, IDisposable
             var module = _result.Modules.FirstOrDefault(item => item.Id == node.ModuleId);
             if (module is null) return;
             links.Add(new RepoDashboardInsightModuleLinkModel(role, module.Id, ModuleLabel(module),
-                L("Zum Modul", "Go to module"), node.Evidence));
+                L("Zur Komponente", "Go to component"), node.Evidence)
+                { NodeId = node.Id, FindingTitle = insight.Title });
         }
     }
 
     private void NavigateToInsightModule(RepoDashboardInsightModuleLinkModel link)
     {
         if (_result is null || link is null) return;
+        var linkedNode = link.NodeId is null ? null : _result.Nodes.FirstOrDefault(node => node.Id == link.NodeId);
+        if (linkedNode is not null)
+        {
+            NavigateToComponent(linkedNode,
+                $"{link.FindingTitle}\n{link.Role}: {linkedNode.Label}\n" +
+                $"{link.Evidence.Path}:{link.Evidence.Line}");
+            return;
+        }
         var module = _result.Modules.FirstOrDefault(item => item.Id == link.ModuleId);
         if (module is null) return;
         _openedModuleId = null;
@@ -331,6 +416,88 @@ public sealed class RepoDashboardViewModel : ObservableViewModel, IDisposable
         _manualZoom = true;
         Zoom = Math.Max(0.75, Zoom);
         var graphNode = GraphNodes.FirstOrDefault(node => node.Node.ModuleId == module.Id);
+        if (graphNode is not null) GraphNodeFocusRequested?.Invoke(graphNode);
+    }
+
+    private void RefreshFileSearch()
+    {
+        if (_result is null || string.IsNullOrWhiteSpace(FileSearchQuery))
+        {
+            FileSearchResults.Clear();
+            IsFileSearchPopupOpen = false;
+            OnPropertyChanged(nameof(FileSearchStatus));
+            return;
+        }
+        var query = FileSearchQuery.Trim();
+        var eligible = _result.EligibleFilePaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var analyzed = _result.AnalyzedFilePaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var paths = _result.FilePaths.Count > 0 ? _result.FilePaths :
+            _result.Nodes.Select(node => node.Evidence.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        FileSearchResults.ReplaceAll(paths.Where(path => path.Contains(query, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(path => System.IO.Path.GetFileName(path).StartsWith(query, StringComparison.OrdinalIgnoreCase)
+                ? 0 : 1)
+            .ThenBy(path => path, StringComparer.OrdinalIgnoreCase).Take(40)
+            .Select(path => new RepoDashboardFileSearchItemModel(path, FindModuleForPath(path)?.Id,
+                analyzed.Contains(path) ? L("Analysiert", "Analyzed") : eligible.Contains(path)
+                    ? L("Nicht analysiert", "Not analyzed") : L("Ausgeschlossen", "Excluded"),
+                _result.Nodes.Count(node => node.Evidence.Path.Equals(path, StringComparison.OrdinalIgnoreCase)))));
+        IsFileSearchPopupOpen = FileSearchResults.Count > 0;
+        OnPropertyChanged(nameof(FileSearchStatus));
+    }
+
+    private RepoDashboardModuleModel? FindModuleForPath(string path) => _result?.Modules
+        .Where(module => !module.IsExternal && (module.RootPath == "." ||
+            path.StartsWith(module.RootPath.Replace('\\', '/').TrimEnd('/') + "/",
+                StringComparison.OrdinalIgnoreCase)))
+        .OrderByDescending(module => module.RootPath.Length).FirstOrDefault();
+
+    private void FindFile(RepoDashboardFileSearchItemModel item)
+    {
+        if (_result is null || item is null || !FileSearchResults.Any(result =>
+                result.Path.Equals(item.Path, StringComparison.OrdinalIgnoreCase)))
+            return;
+        IsFileSearchPopupOpen = false;
+        var node = _result.Nodes.FirstOrDefault(candidate =>
+            candidate.Evidence.Path.Equals(item.Path, StringComparison.OrdinalIgnoreCase));
+        var detail = $"{item.Path}\n{item.Status} · {item.ComponentCount} " +
+            L("erkannte Komponenten", "recognized components");
+        if (node is not null)
+        {
+            NavigateToComponent(node, detail + $"\n{L("Ausgewählt", "Selected")}: {node.Label}");
+            return;
+        }
+        var module = FindModuleForPath(item.Path);
+        _openedModuleId = null;
+        _openedGroupIds.Clear();
+        _selectedGroupId = null;
+        _selectedNodeId = null;
+        _selectedModuleId = module?.Id;
+        _manualZoom = false;
+        RebuildGraph();
+        SelectedDetail = detail + "\n" + L("Kein Komponentenknoten für diese Datei vorhanden.",
+            "No component node is available for this file.");
+        var graphNode = GraphNodes.FirstOrDefault(graph => graph.Node.ModuleId == module?.Id);
+        if (graphNode is not null) GraphNodeFocusRequested?.Invoke(graphNode);
+    }
+
+    private void NavigateToComponent(RepoDashboardNodeModel node, string detail)
+    {
+        _selectedModuleId = node.ModuleId;
+        _openedModuleId = node.ModuleId;
+        _openedGroupIds.Clear();
+        string? parentId = null;
+        while (_groups.FirstOrDefault(group => group.ModuleId == node.ModuleId &&
+                   group.ParentId == parentId && group.NodeIds.Contains(node.Id, StringComparer.Ordinal)) is { } child)
+        {
+            _openedGroupIds.Add(child.Id);
+            parentId = child.Id;
+        }
+        _selectedGroupId = null;
+        _selectedNodeId = node.Id;
+        _manualZoom = false;
+        RebuildGraph();
+        SelectedDetail = detail;
+        var graphNode = GraphNodes.FirstOrDefault(graph => graph.Node.Id == node.Id);
         if (graphNode is not null) GraphNodeFocusRequested?.Invoke(graphNode);
     }
 
@@ -350,11 +517,19 @@ public sealed class RepoDashboardViewModel : ObservableViewModel, IDisposable
             _openedGroupIds.Clear();
         }
         _selectedNodeId = null;
+        _graphFocusNodeId = null;
         _manualZoom = false;
         Zoom = 1;
         SelectedEdge = null;
         SelectedDetail = string.Empty;
         RebuildGraph();
+    }
+
+    public void OpenGraphNode(RepoDashboardGraphNodeModel node)
+    {
+        if (!GraphNodes.Contains(node) || (IsModuleOpen ? !node.IsGroup : !node.IsModule)) return;
+        SelectGraphNode(node);
+        OpenSelectedModule();
     }
 
     private void NavigateBreadcrumb(RepoDashboardBreadcrumbModel breadcrumb)
@@ -375,6 +550,7 @@ public sealed class RepoDashboardViewModel : ObservableViewModel, IDisposable
                 _openedGroupIds.Count - breadcrumb.Level + 1);
         }
         _selectedNodeId = null;
+        _graphFocusNodeId = null;
         _manualZoom = false;
         SelectedEdge = null;
         SelectedDetail = string.Empty;
@@ -441,6 +617,15 @@ public sealed class RepoDashboardViewModel : ObservableViewModel, IDisposable
             .Select(group => childGroups.Count == 0 ? group.First() :
                 new RepoDashboardEdgeModel(group.Key.Source, group.Key.Target,
                     $"{group.Count()} {L("Datenflüsse", "data flows")}", group.First().Evidence)).ToList();
+        if (_graphFocusNodeId is { } focusId && detailNodes.Any(node => node.Id == focusId))
+        {
+            var neighbors = detailEdges.Where(edge => edge.SourceId == focusId || edge.TargetId == focusId)
+                .SelectMany(edge => new[] { edge.SourceId, edge.TargetId })
+                .Append(focusId).ToHashSet(StringComparer.Ordinal);
+            detailNodes = detailNodes.Where(node => neighbors.Contains(node.Id)).ToList();
+            detailEdges = detailEdges.Where(edge => neighbors.Contains(edge.SourceId) &&
+                                                    neighbors.Contains(edge.TargetId)).ToList();
+        }
         var positioned = IsModuleOpen
             ? RepoDashboardGraphLayout.Arrange(detailNodes, detailEdges,
                 _selectedGroupId is null ? _selectedNodeId : "group:" + _selectedGroupId,
@@ -502,9 +687,8 @@ public sealed class RepoDashboardViewModel : ObservableViewModel, IDisposable
         FitGraphLevel();
         UpdateBreadcrumbs();
         OnPropertyChanged(nameof(IsModuleOpen));
-        OnPropertyChanged(nameof(CanOpenSelectedModule));
         OnPropertyChanged(nameof(FlowStatus));
-        OnPropertyChanged(nameof(OpenModuleLabel));
+        OnPropertyChanged(nameof(FlowOverview));
     }
 
     private string ModuleLabel(RepoDashboardModuleModel module) => module.IsExternal
@@ -548,12 +732,14 @@ public sealed class RepoDashboardViewModel : ObservableViewModel, IDisposable
         var version = Interlocked.Increment(ref _repositoryVersion);
         _cancellation?.Cancel();
         _result = null;
+        Map.ApplyAnalysis(null, false);
         _selectedModuleId = null;
         _openedModuleId = null;
         _selectedNodeId = null;
         _selectedGroupId = null;
         _openedGroupIds.Clear();
         _groups = [];
+        RefreshFileSearch();
         GraphNodes.Clear();
         GraphEdges.Clear();
         VisibleFlows.Clear();
@@ -570,7 +756,6 @@ public sealed class RepoDashboardViewModel : ObservableViewModel, IDisposable
         OnPropertyChanged(nameof(Coverage));
         UpdateBreadcrumbs();
         OnPropertyChanged(nameof(IsModuleOpen));
-        OnPropertyChanged(nameof(CanOpenSelectedModule));
         OnPropertyChanged(nameof(FlowStatus));
         ScanCommand.RaiseCanExecuteChanged();
         if (_repository.HasRepository) _ = LoadSavedDashboardAsync(_repository.RepositoryPath, version);
@@ -622,6 +807,9 @@ public sealed class RepoDashboardViewModel : ObservableViewModel, IDisposable
             OnPropertyChanged(nameof(SelectedMascotId));
         if (e.PropertyName is not (nameof(PreferencesStateService.Language) or "")) return;
         OnPropertyChanged(nameof(ScanLabel));
+        OnPropertyChanged(nameof(FileSearchLabel));
+        OnPropertyChanged(nameof(FileSearchPlaceholder));
+        RefreshFileSearch();
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(CancelLabel));
         OnPropertyChanged(nameof(CurrentLabel));
@@ -636,7 +824,6 @@ public sealed class RepoDashboardViewModel : ObservableViewModel, IDisposable
         OnPropertyChanged(nameof(ZoomInLabel));
         OnPropertyChanged(nameof(ZoomOutLabel));
         OnPropertyChanged(nameof(BreadcrumbsLabel));
-        OnPropertyChanged(nameof(OpenModuleLabel));
         OnPropertyChanged(nameof(ScanAvailability));
         OnPropertyChanged(nameof(CurrentArchitecture));
         OnPropertyChanged(nameof(RecommendedArchitecture));

@@ -217,6 +217,23 @@ var compositionThread = new Thread(() =>
                 $"workspace={workspaceView.Visibility}, dashboard={dashboardView.Visibility}, " +
                 $"diff={Find<DiffDocumentView>(content)?.Visibility}, " +
                 $"repository={Find<RepositoryView>(content)?.Visibility}.");
+        if (!main.Dashboard.IsMapOpen || Find<RepoProjectMapView>(dashboardView)?.Visibility != Visibility.Visible)
+            throw new Exception("The local project map must be the default dashboard view.");
+        var mapButton = FindAll<System.Windows.Controls.Button>(dashboardView)
+            .Single(button => ReferenceEquals(button.Command, main.Dashboard.ShowMapCommand));
+        var mapIcon = mapButton.Content as System.Windows.Shapes.Path;
+        ThemeService.Apply("Light");
+        view.UpdateLayout();
+        var lightIcon = (mapIcon?.Stroke as SolidColorBrush)?.Color;
+        ThemeService.Apply("Dark");
+        view.UpdateLayout();
+        var darkIcon = (mapIcon?.Stroke as SolidColorBrush)?.Color;
+        ThemeService.Apply("System");
+        if (lightIcon is null || darkIcon is null || lightIcon == darkIcon ||
+            lightIcon == Colors.Transparent || darkIcon == Colors.Transparent)
+            throw new Exception("Project map icons must remain visible in light and dark themes.");
+        main.Dashboard.ShowGraphCommand.Execute(null);
+        view.UpdateLayout();
         var evidence = new RepoDashboardEvidenceModel("src/App/Client.cs", 1);
         var graphViewport = dashboardView.FindName("GraphViewport") as System.Windows.Controls.Grid;
         var informationSplitter = dashboardView.FindName("InformationSplitter") as System.Windows.Controls.GridSplitter;
@@ -225,6 +242,41 @@ var compositionThread = new Thread(() =>
             graphColor != Colors.Transparent || informationSplitter is null ||
             GridSplitterWidthBindingBehaviorControl.GetTargetColumnIndex(informationSplitter) != 2)
             throw new Exception("Dashboard must show the mascot, a transparent graph and a resizable information pane.");
+        var breadcrumbTrail = dashboardView.FindName("BreadcrumbTrail") as System.Windows.Controls.ItemsControl;
+        var rootBreadcrumbLabel = main.Dashboard.Breadcrumbs.Single().Label;
+        if (breadcrumbTrail?.ItemsSource != main.Dashboard.Breadcrumbs ||
+            breadcrumbTrail.Visibility != Visibility.Visible ||
+            rootBreadcrumbLabel is not ("MODULE" or "MODULES") ||
+            !main.Dashboard.Breadcrumbs[0].IsCurrent)
+            throw new Exception("The module overview label must remain visible at the root level.");
+        var fileSearchBox = dashboardView.FindName("FileSearchBox") as System.Windows.Controls.TextBox;
+        fileSearchBox?.ApplyTemplate();
+        var placeholder = fileSearchBox?.Template.FindName("SearchPlaceholder", fileSearchBox) as
+            System.Windows.Controls.TextBlock;
+        if (fileSearchBox is null || fileSearchBox.MinWidth < 240 || fileSearchBox.Width != 260 ||
+            BindingOperations.GetBinding(fileSearchBox,
+                System.Windows.Controls.TextBox.TextProperty)?.Path?.Path !=
+            nameof(RepoDashboardViewModel.FileSearchQuery) ||
+            fileSearchBox.Background is not SolidColorBrush { Color: var searchColor } ||
+            searchColor != Colors.Transparent ||
+            fileSearchBox.BorderThickness != new Thickness(0, 0, 0, 1) ||
+            fileSearchBox.Parent is not System.Windows.Controls.DockPanel searchToolbar ||
+            System.Windows.Controls.Grid.GetRow(searchToolbar) != 1 ||
+            placeholder?.Text != main.Dashboard.FileSearchPlaceholder ||
+            placeholder.Visibility != Visibility.Visible)
+            throw new Exception("File search must use a wide, transparent underline field.");
+        var fileSearchPopup = dashboardView.FindName("FileSearchPopup") as
+            System.Windows.Controls.Primitives.Popup;
+        var graphScrollViewer = dashboardView.FindName("GraphScrollViewer") as
+            System.Windows.Controls.ScrollViewer;
+        if (fileSearchPopup?.PlacementTarget != fileSearchBox ||
+            BindingOperations.GetBinding(fileSearchPopup,
+                System.Windows.Controls.Primitives.Popup.IsOpenProperty)?.Path?.Path !=
+            nameof(RepoDashboardViewModel.IsFileSearchPopupOpen) ||
+            fileSearchPopup.DataContext != main.Dashboard ||
+            graphViewport.RowDefinitions.Count != 3 || graphScrollViewer is null ||
+            System.Windows.Controls.Grid.GetRow(graphScrollViewer) != 2)
+            throw new Exception("Search suggestions must float over the graph without moving its row.");
         var dashboardFiles = new[]
         {
             new RepoDashboardFileModel("src/App/App.csproj", "<Project />"),
@@ -248,12 +300,40 @@ var compositionThread = new Thread(() =>
                         "Requires an adapter", evidence)],
                 4, 4, [], null)
             {
-                ModuleNames = [new RepoDashboardModuleNameModel("src/App", "Application Workflow")]
+                ModuleNames = [new RepoDashboardModuleNameModel("src/App", "Application Workflow")],
+                FilePaths = ["src/App/App.csproj", "src/App/Client.cs", "src/Data/Data.csproj",
+                    "src/Data/Store.cs", "tests/Excluded.cs"],
+                EligibleFilePaths = ["src/App/App.csproj", "src/App/Client.cs",
+                    "src/Data/Data.csproj", "src/Data/Store.cs"],
+                AnalyzedFilePaths = ["src/App/App.csproj", "src/App/Client.cs",
+                    "src/Data/Data.csproj", "src/Data/Store.cs"]
             });
         typeof(RepoDashboardViewModel).GetField("_result", BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(main.Dashboard, dashboardResult);
         typeof(RepoDashboardViewModel).GetMethod("Show", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(main.Dashboard, [dashboardResult]);
+        var projectMap = main.Dashboard.Map;
+        typeof(RepoProjectMapViewModel).GetField("_snapshot", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(projectMap, new RepoProjectPathsModel(
+                ["src/App/App.csproj", "src/App/Client.cs", "src/Data/Data.csproj",
+                    "src/Data/Store.cs", "tests/Excluded.cs"], ["src/App/Client.cs"]));
+        typeof(RepoProjectMapViewModel).GetMethod("RebuildTree", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(projectMap, null);
+        var appFolder = projectMap.TreeRoots.Single(item => item.Path == "src").Children
+            .Single(item => item.Path == "src/App");
+        var clientFile = appFolder.Children.Single(item => item.Path == "src/App/Client.cs");
+        if (!appFolder.IsModule || !appFolder.IsChanged ||
+            !projectMap.TreeRoots.Any(item => item.Path == "tests") ||
+            !clientFile.IsChanged)
+            throw new Exception("The project map must show module boundaries, tests and selected changes.");
+        projectMap.SelectTreeItem(clientFile);
+        if (projectMap.Components.Count != 2 || !projectMap.HasSourceTarget)
+            throw new Exception("Selecting a file must reveal its analyzed components and source action.");
+        projectMap.SelectComponentCommand.Execute(projectMap.Components.Single(node => node.Label == "Client"));
+        if (projectMap.Outgoing.Count != 1 || projectMap.TraceRoots.Count != 1 ||
+            !projectMap.Findings.Any(item => item.Title == "Sensitive output") ||
+            projectMap.RelationStatus.Length != 0)
+            throw new Exception("Selecting a component must reveal relations, a static path and related findings.");
         if (main.Dashboard.GraphNodes.Count != 2 || main.Dashboard.GraphEdges.Count != 1 ||
             main.Dashboard.VisibleFlows.Count != 0 ||
             !main.Dashboard.GraphNodes.Any(node => node.Label == "Application Workflow" &&
@@ -313,7 +393,7 @@ var compositionThread = new Thread(() =>
         {
             if (list.ItemTemplate.LoadContent() is not System.Windows.Controls.Expander expander ||
                 expander.Content is not System.Windows.Controls.StackPanel detail ||
-                detail.Children.OfType<System.Windows.Controls.TextBlock>().Count() != 3 ||
+                 detail.Children.OfType<System.Windows.Controls.TextBlock>().Count() != 4 ||
                 detail.Children.OfType<System.Windows.Controls.ItemsControl>().SingleOrDefault() is not
                     System.Windows.Controls.ItemsControl moduleLinks ||
                 BindingOperations.GetBinding(moduleLinks,
@@ -330,7 +410,7 @@ var compositionThread = new Thread(() =>
         }
         main.Dashboard.SelectNodeCommand.Execute(main.Dashboard.GraphNodes.Single(node => node.Node.ModuleId == "src/App"));
         if (main.Dashboard.GraphEdges.Count != 1 || main.Dashboard.VisibleFlows.Count != 2 ||
-            !main.Dashboard.CanOpenSelectedModule)
+            !main.Dashboard.GraphNodes.Any(node => node.IsSelected && node.IsModule))
             throw new Exception("Selecting a module must show only its related flows.");
         var flow = main.Dashboard.VisibleFlows.Single(item => item.Edge.Label == "writes");
         if (flow.Endpoints != "Helper → Store" || flow.Evidence != "src/App/Client.cs:1")
@@ -339,7 +419,7 @@ var compositionThread = new Thread(() =>
         if (!main.Dashboard.FlowDetail.Contains("Store", StringComparison.Ordinal) ||
             !main.Dashboard.FlowDetail.Contains("src/App/Client.cs:1", StringComparison.Ordinal))
             throw new Exception("Individual data flows must show a readable, cited detail.");
-        main.Dashboard.OpenSelectedModuleCommand.Execute(null);
+        main.Dashboard.OpenGraphNode(main.Dashboard.GraphNodes.Single(node => node.Node.ModuleId == "src/App"));
         if (!main.Dashboard.IsModuleOpen || main.Dashboard.GraphNodes.Count != 2 ||
             main.Dashboard.GraphEdges.Count != 1 || main.Dashboard.VisibleFlows.Count != 0 ||
             main.Dashboard.Zoom is <= 0 or > 1 ||
@@ -363,10 +443,36 @@ var compositionThread = new Thread(() =>
         RepoDashboardGraphNodeModel? focusedNode = null;
         main.Dashboard.GraphNodeFocusRequested += node => focusedNode = node;
         main.Dashboard.NavigateToInsightModuleCommand.Execute(leakLinks[1]);
-        if (main.Dashboard.IsModuleOpen || focusedNode?.Node.ModuleId != "src/Data" ||
-            !main.Dashboard.GraphNodes.Single(node => node.Node.ModuleId == "src/Data").IsSelected ||
-            main.Dashboard.Zoom < 0.75 || main.Dashboard.Leaks.Single().ModuleLinks.Count != 2)
-            throw new Exception("Finding links must select and focus the module without closing the finding.");
+        if (!main.Dashboard.IsModuleOpen || focusedNode?.Node.Id != "store" ||
+            !main.Dashboard.GraphNodes.Single(node => node.Node.Id == "store").IsSelected ||
+            !main.Dashboard.SelectedDetail.Contains("Sensitive output", StringComparison.Ordinal) ||
+            main.Dashboard.Leaks.Single().ModuleLinks.Count != 2 ||
+            !main.Dashboard.Leaks.Single().OriginSummary.Contains("Client → Store", StringComparison.Ordinal))
+            throw new Exception("Finding links must show and focus the evidenced component and suspected path.");
+        main.Dashboard.FileSearchQuery = "store.cs";
+        if (main.Dashboard.FileSearchResults.Count != 1 ||
+            main.Dashboard.FileSearchResults.Single().Path != "src/Data/Store.cs" ||
+            !main.Dashboard.IsFileSearchPopupOpen)
+            throw new Exception("File search must find a file by name regardless of case.");
+        var resultList = (System.Windows.Controls.ItemsControl)
+            ((System.Windows.Controls.ScrollViewer)
+                ((System.Windows.Controls.Border)fileSearchPopup.Child).Child).Content;
+        var resultButton = (System.Windows.Controls.Button)resultList.ItemTemplate.LoadContent();
+        resultButton.DataContext = main.Dashboard.FileSearchResults.Single();
+        resultButton.RaiseEvent(new RoutedEventArgs(
+            System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (focusedNode?.Node.Id != "store" ||
+            !main.Dashboard.SelectedDetail.Contains("src/Data/Store.cs", StringComparison.Ordinal) ||
+            main.Dashboard.IsFileSearchPopupOpen)
+            throw new Exception("Selecting a file must focus its component and show its path.");
+        main.Dashboard.FileSearchQuery = "excluded.cs";
+        var excludedFile = main.Dashboard.FileSearchResults.Single();
+        main.Dashboard.FindFileCommand.Execute(excludedFile);
+        if (!main.Dashboard.SelectedDetail.Contains("tests/Excluded.cs", StringComparison.Ordinal) ||
+            !main.Dashboard.SelectedDetail.Contains(excludedFile.Status, StringComparison.Ordinal) ||
+            main.Dashboard.GraphNodes.Count != 2)
+            throw new Exception("Excluded files must remain searchable with an explicit status.");
+        main.Dashboard.FileSearchQuery = string.Empty;
         var layoutEvidence = new RepoDashboardEvidenceModel("src/flow.cs", 1);
         var layoutNodes = new[]
         {
@@ -402,23 +508,27 @@ var compositionThread = new Thread(() =>
         typeof(RepoDashboardViewModel).GetMethod("Show", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(main.Dashboard, [complexResult]);
         main.Dashboard.SelectNodeCommand.Execute(main.Dashboard.GraphNodes.Single());
-        main.Dashboard.OpenSelectedModuleCommand.Execute(null);
+        main.Dashboard.OpenGraphNode(main.Dashboard.GraphNodes.Single(node => node.IsModule));
         if (main.Dashboard.GraphNodes.Count is < 2 or > 8 ||
             main.Dashboard.GraphNodes.Any(node => !node.IsGroup) || main.Dashboard.GraphWidth > 1500)
             throw new Exception("Complex module detail must open as a bounded group overview.");
         main.Dashboard.SelectNodeCommand.Execute(main.Dashboard.GraphNodes[0]);
-        if (!main.Dashboard.CanOpenSelectedModule || main.Dashboard.VisibleFlows.Count == 0)
+        if (!main.Dashboard.GraphNodes.Any(node => node.IsSelected && node.IsGroup) ||
+            main.Dashboard.VisibleFlows.Count == 0)
             throw new Exception("A selected group must expose its related flows and be openable.");
-        main.Dashboard.OpenSelectedModuleCommand.Execute(null);
+        main.Dashboard.OpenGraphNode(main.Dashboard.GraphNodes.Single(node => node.IsSelected));
         if (main.Dashboard.GraphNodes.Count > 12 || main.Dashboard.GraphNodes.Any(node => node.IsGroup) ||
             main.Dashboard.Breadcrumbs.Count != 3 ||
             main.Dashboard.Breadcrumbs[0].IsCurrent ||
+            main.Dashboard.Breadcrumbs[0].Label != rootBreadcrumbLabel ||
             main.Dashboard.Breadcrumbs[1].Label != "Workflow" ||
             !main.Dashboard.Breadcrumbs[2].IsCurrent)
             throw new Exception("Opening a group must reveal a compact detail level with breadcrumbs.");
-        var breadcrumbTrail = dashboardView.FindName("BreadcrumbTrail") as System.Windows.Controls.ItemsControl;
         if (breadcrumbTrail?.ItemsSource != main.Dashboard.Breadcrumbs ||
-            breadcrumbTrail.ItemTemplate is null)
+            breadcrumbTrail.Visibility != Visibility.Visible ||
+            breadcrumbTrail.ItemTemplate is null ||
+            System.Windows.Controls.Grid.GetRow(breadcrumbTrail) != 0 ||
+            breadcrumbTrail.HorizontalAlignment != HorizontalAlignment.Stretch)
             throw new Exception("The module location must render as an interactive breadcrumb trail.");
         var breadcrumbTemplate = breadcrumbTrail.ItemTemplate.LoadContent() as System.Windows.Controls.StackPanel;
         var breadcrumbButton = breadcrumbTemplate?.Children.OfType<System.Windows.Controls.Button>().SingleOrDefault();
@@ -432,10 +542,11 @@ var compositionThread = new Thread(() =>
         if (main.Dashboard.GraphNodes.Count is < 2 or > 8 ||
             !main.Dashboard.IsModuleOpen || main.Dashboard.Breadcrumbs.Count != 2)
             throw new Exception("Back navigation must restore the group overview one level at a time.");
-        main.Dashboard.OpenSelectedModuleCommand.Execute(null);
+        main.Dashboard.OpenGraphNode(main.Dashboard.GraphNodes.Single(node => node.IsSelected));
         main.Dashboard.NavigateBreadcrumbCommand.Execute(main.Dashboard.Breadcrumbs[0]);
         if (main.Dashboard.IsModuleOpen || main.Dashboard.Breadcrumbs.Count != 1 ||
-            main.Dashboard.GraphNodes.Count != 1)
+            main.Dashboard.Breadcrumbs[0].Label != rootBreadcrumbLabel ||
+            !main.Dashboard.Breadcrumbs[0].IsCurrent || main.Dashboard.GraphNodes.Count != 1)
             throw new Exception("The root breadcrumb must jump directly to the module overview.");
         main.OpenDiffCommand.Execute(null);
         view.UpdateLayout();
@@ -560,13 +671,18 @@ try
             new RepoDashboardEvidenceModel("src/Service.cs", 1)) { SourceNodeId = "source" }],
         2, 2, [], null)
     {
-        Modules = [new RepoDashboardModuleModel("src", "Source Processing", "src", 2)]
+        Modules = [new RepoDashboardModuleModel("src", "Source Processing", "src", 2)],
+        FilePaths = ["src/Service.cs", "tests/Excluded.cs"],
+        EligibleFilePaths = ["src/Service.cs"],
+        AnalyzedFilePaths = ["src/Service.cs"]
     };
     await cache.SaveAsync(cacheRepository, savedResult);
     var restored = await new RepoDashboardCacheService(cacheDirectory).LoadAsync(cacheRepository);
     if (restored?.SnapshotId != "snapshot-one" ||
         restored.Modules.Single().Label != "Source Processing" ||
         restored.Insights.Single().SourceNodeId != "source" ||
+        !restored.FilePaths.Contains("tests/Excluded.cs") ||
+        !restored.AnalyzedFilePaths.Contains("src/Service.cs") ||
         await cache.LoadAsync(Path.Combine(cacheTestRoot, "another-repository")) is not null ||
         Directory.EnumerateFiles(cacheRepository, "*", SearchOption.AllDirectories).Any())
         throw new Exception("Dashboard results must survive a new cache instance without writing into the repository.");

@@ -25,6 +25,26 @@ public sealed class MainViewModel : ObservableViewModel
         _preferences = preferences;
         _consent = consent;
         _updates = updates;
+        Dashboard.Map.OpenDiffRequested += async path =>
+        {
+            var repositoryPath = Workspace.Repository.RepositoryPath;
+            var commitId = Workspace.Repository.SelectedCommit?.Commit.Id;
+            await Workspace.Analysis.LoadAsync();
+            if (repositoryPath != Workspace.Repository.RepositoryPath ||
+                commitId != Workspace.Repository.SelectedCommit?.Commit.Id) return;
+            var file = Workspace.Analysis.Groups.SelectMany(group => group.Files)
+                .FirstOrDefault(candidate => candidate.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
+            if (file is null)
+            {
+                Workspace.Status.Message = _preferences.Language == "Deutsch"
+                    ? "Für diese Datei ist im gewählten Änderungskontext kein Text-Diff verfügbar."
+                    : "No text diff is available for this file in the selected change context.";
+                return;
+            }
+            Workspace.Analysis.SelectedFile = file;
+            IsSettingsOpen = false;
+            IsDashboardOpen = false;
+        };
         Settings.BackRequested += () => IsSettingsOpen = false;
         OpenDashboardCommand = new DelegateCommand<object>(_ =>
         {
@@ -58,7 +78,7 @@ public sealed class MainViewModel : ObservableViewModel
     public DelegateCommand<object> OpenDashboardCommand { get; }
     public DelegateCommand<object> OpenDiffCommand { get; }
     public string DiffLabel => _preferences.Language == "Deutsch" ? "Diff-Ansicht" : "Diff view";
-    public string DashboardLabel => _preferences.Language == "Deutsch" ? "Repository-Dashboard" : "Repository dashboard";
+    public string DashboardLabel => _preferences.Language == "Deutsch" ? "Projektkarte" : "Project map";
     public bool IsDashboardOpen
     {
         get => _dashboardOpen;

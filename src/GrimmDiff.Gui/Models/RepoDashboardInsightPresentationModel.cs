@@ -9,4 +9,5 @@ public sealed record RepoDashboardInsightPresentationModel(RepoDashboardInsightM
     public string Detail => Insight.Detail;
     public string Impact => Insight.Impact;
     public RepoDashboardEvidenceModel Evidence => Insight.Evidence;
+    public string OriginSummary { get; init; } = string.Empty;
 }

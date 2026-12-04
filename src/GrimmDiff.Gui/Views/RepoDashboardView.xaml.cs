@@ -1,4 +1,5 @@
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Threading;
 using GrimmDiff.Gui.Models;
 using GrimmDiff.Gui.ViewModels;
@@ -34,6 +35,55 @@ public partial class RepoDashboardView : UserControl
             GraphScrollViewer.ScrollToVerticalOffset(
                 Math.Max(0, (node.Y + 35) * scale - GraphScrollViewer.ViewportHeight / 2));
         }, DispatcherPriority.Loaded);
+    }
+
+    private void OnGraphNodeDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is Button { DataContext: RepoDashboardGraphNodeModel node } &&
+            DataContext is RepoDashboardViewModel dashboard)
+        {
+            dashboard.OpenGraphNode(node);
+            e.Handled = true;
+        }
+    }
+
+    private void OnGraphNodeKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        if (sender is Button { DataContext: RepoDashboardGraphNodeModel node } &&
+            DataContext is RepoDashboardViewModel dashboard)
+        {
+            dashboard.OpenGraphNode(node);
+            e.Handled = true;
+        }
+    }
+
+    private void OnFileSearchFocused(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (DataContext is RepoDashboardViewModel dashboard)
+            dashboard.OpenFileSearchPopup();
+    }
+
+    private void OnFileSearchKeyDown(object sender, KeyEventArgs e)
+    {
+        if (DataContext is not RepoDashboardViewModel dashboard) return;
+        if (e.Key == Key.Escape)
+        {
+            dashboard.IsFileSearchPopupOpen = false;
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Enter && dashboard.FileSearchResults.Count > 0)
+        {
+            dashboard.FindFileCommand.Execute(dashboard.FileSearchResults[0]);
+            e.Handled = true;
+        }
+    }
+
+    private void OnFileSearchResultClick(object sender, System.Windows.RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: RepoDashboardFileSearchItemModel item } &&
+            DataContext is RepoDashboardViewModel dashboard)
+            dashboard.FindFileCommand.Execute(item);
     }
 
     private void OnGraphViewportSizeChanged(object sender, System.Windows.SizeChangedEventArgs e)
